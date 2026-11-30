@@ -9,6 +9,7 @@
   <a href="?report={{ key }}&period={{ period }}{% if period == 'custom' %}&start={{ start }}&end={{ end }}{% endif %}{% if account %}&account={{ account }}{% endif %}"
      class="{{ 'on' if key == report }}">{{ label }}</a>
   {% endfor %}
+  <a href="/reports/custom">＋ Build your own</a>
 </nav>
 
 <form method="get" class="filters">

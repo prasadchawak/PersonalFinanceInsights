@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% from "_macros.html" import cat_options %}
+{% block title %}Schedules{% endblock %}
+{% block content %}
+{% macro sched_form(s, action, submit) -%}
+<form method="post" action="{{ action }}" class="formgrid">
+  <label>Name <input name="name" required value="{{ s.name or '' }}" placeholder="e.g. Electric bill"></label>
+  <label>Account
+    <select name="account_id" required><option value="">Choose…</option>
+      {% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if s.account_id == a.id }}>{{ a.name }}</option>{% endfor %}
+    </select></label>
+  <label>Amount <input name="amount" inputmode="decimal" required size="10"
+         value="{{ '%.2f'|format((s.amount_cents|abs) / 100) if s.amount_cents else '' }}" placeholder="120.00"></label>
+  <label>Direction
+    <select name="direction"><option value="out" {{ 'selected' if not s.amount_cents or s.amount_cents < 0 }}>Money out (bill)</option>
+      <option value="in" {{ 'selected' if s.amount_cents and s.amount_cents > 0 }}>Money in (income)</option></select></label>
+  <label title="How far the real amount may differ and still count. 0 = exact amount.">Amount can vary by
+    <select name="tolerance_pct">{% for p in [0, 5, 10, 15, 25, 50] %}<option value="{{ p }}" {{ 'selected' if (s.tolerance_pct if s.tolerance_pct is not none else 10) == p }}>{{ 'exact' if p == 0 else '±' ~ p ~ '%' }}</option>{% endfor %}</select></label>
+  <label>How often
+    <select name="frequency">{% for k, v in freqs %}<option value="{{ k }}" {{ 'selected' if (s.frequency or 'monthly') == k }}>{{ v }}</option>{% endfor %}</select></label>
+  <label>{{ 'First due date' if not s.id else 'Due date it counts from' }} <input type="date" name="start_date" required value="{{ s.start_date or '' }}"></label>
+  <label>Ends (optional) <input type="date" name="end_date" value="{{ s.end_date or '' }}"></label>
+  <label title="Matched against the transaction description. Leave empty to match any payee with the right amount.">Description contains
+    <input name="payee_match" value="{{ s.payee_match or '' }}" placeholder="e.g. CITY POWER"></label>
+  <label>Category (for planning)
+    <select name="category_id"><option value="">—</option>{{ cat_options(cat_list, s.category_id) }}</select></label>
+  <label class="wide">Notes <input name="notes" value="{{ s.notes or '' }}" size="40"></label>
+  <button class="btn primary">{{ submit }}</button>
+</form>
+{%- endmacro %}
+
+<div class="row between">
+  <h1>Schedules</h1>
+  <form method="get" class="row">
+    <label class="small">Look ahead
+      <select name="days" class="autosubmit">{% for d in [7, 14, 30, 60, 90] %}<option value="{{ d }}" {{ 'selected' if d == days }}>{{ d }} days</option>{% endfor %}</select></label>
+    <noscript><button class="btn">Go</button></noscript>
+  </form>
+</div>
+{% if error %}<p class="error notice-err">{{ error }}</p>{% endif %}
+{% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
+<p class="muted">Recurring bills and income. Each due date is matched to an imported transaction automatically,
+  so you can see what's been paid, what's coming and what's missing. Nothing is ever posted for you.</p>
+
+{% if summary %}
+<div class="tiles">
+  <div class="tile"><span>Scheduled bills, per month</span><b>{{ monthly_out|money }}</b></div>
+  <div class="tile"><span>Scheduled income, per month</span><b class="pos">{{ monthly_in|money }}</b></div>
+  {% set nm = upcoming|selectattr('status', 'eq', 'missed')|list %}
+  <div class="tile"><span>Missed recently</span><b class="{{ 'neg' if nm }}">{{ nm|length }}</b></div>
+  {% set nd = upcoming|selectattr('status', 'eq', 'upcoming')|list %}
+  <div class="tile"><span>Due in the next {{ days }} days</span><b>{{ nd|length }}</b></div>
+</div>
+
+<section class="card">
+  <h2>Coming up and needing attention</h2>
+  {% if upcoming %}
+  <table>
+    <thead><tr><th>Due</th><th>Schedule</th><th>Account</th><th>Status</th><th class="num">Expected</th><th></th></tr></thead>
+    {% for o in upcoming %}
+    <tr class="{{ 'missed' if o.status == 'missed' else ('warnrow' if o.status == 'due') }}">
+      <td>{{ o.due|day }}</td>
+      <td><a href="#s{{ o.schedule.id }}">{{ o.schedule.name }}</a></td>
+      <td class="muted">{{ o.schedule.account_name }}</td>
+      <td>{% if o.status == 'missed' %}<span class="badge bad">⚠ missed</span>
+          {% elif o.status == 'due' %}<span class="badge">due, not seen yet</span>
+          {% elif o.days == 0 %}today{% else %}in {{ o.days }} day{{ 's' if o.days != 1 }}{% endif %}</td>
+      <td class="num {{ 'pos' if o.amount > 0 }}">{{ '≈ ' if o.schedule.tolerance_pct }}{{ o.amount|money }}</td>
+      <td><form method="post" action="/schedules/{{ o.schedule.id }}/skip"><input type="hidden" name="due" value="{{ o.due.isoformat() }}">
+          <button class="linkbtn small" title="Don't expect a payment for this date">skip</button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="muted small">“Due, not seen yet” means the date has passed but the payment may still arrive (a few days' grace).
+    “Missed” means no matching transaction arrived — perhaps it wasn't paid, or it hasn't been imported yet.</p>
+  {% else %}<p class="muted">Nothing due in the next {{ days }} days, and nothing missed.</p>{% endif %}
+</section>
+
+{% if forecast %}
+<section class="card">
+  <h2>Cash-flow forecast, next {{ days }} days</h2>
+  <table>
+    <thead><tr><th>Account</th><th class="num">Balance now</th><th class="num">Scheduled in</th><th class="num">Scheduled out</th>
+      <th class="num">Expected balance</th><th class="num">Lowest point</th></tr></thead>
+    {% for f in forecast %}
+    <tr><td>{{ f.account.name }}</td><td class="num">{{ f.now|money }}</td><td class="num pos">{{ f['in']|money }}</td>
+      <td class="num">{{ f.out|money }}</td><td class="num"><b>{{ f.end|money }}</b></td>
+      <td class="num {{ 'neg' if f.low < 0 and f.account.type not in ('credit', 'loan') }}">{{ f.low|money }} <small class="muted">{{ f.low_date|day }}</small></td></tr>
+    {% endfor %}
+  </table>
+  <p class="muted small">Today's balance plus every scheduled amount not yet paid. Spending that isn't scheduled isn't included.
+    A negative lowest point on a bank account means a bill may arrive before the money to cover it.</p>
+</section>
+{% endif %}
+
+<section class="card flush">
+  <table>
+    <thead><tr><th>Schedule</th><th>Account</th><th>How often</th><th class="num">Amount</th><th>Next due</th><th>Last paid</th><th></th></tr></thead>
+    {% for r in summary %}{% set s = r.s %}
+    <tr id="s{{ s.id }}" class="{{ 'muted' if not s.active }}">
+      <td><b>{{ s.name }}</b>{% if s.payee_match %}<br><small class="muted">matches “{{ s.payee_match }}”</small>{% endif %}
+        {% if s.category_id and s.category_id in tree.by_id %}<br><small class="muted">{{ tree.by_id[s.category_id].path }}</small>{% endif %}</td>
+      <td>{{ s.account_name }}</td>
+      <td>{{ freq_names[s.frequency] }}{% if s.end_date %}<br><small class="muted">until {{ s.end_date }}</small>{% endif %}</td>
+      <td class="num {{ 'pos' if s.amount_cents > 0 }}">{{ s.amount_cents|money }}{% if s.tolerance_pct %}<br><small class="muted">±{{ s.tolerance_pct }}%</small>{% endif %}</td>
+      <td>{% if not s.active %}<span class="muted">paused</span>{% elif r.next %}{{ r.next.due|dayy }}{% else %}<span class="muted">ended</span>{% endif %}
+        {% for o in r.missed[-3:] %}<br><span class="badge bad">missed {{ o.due|day }}</span>{% endfor %}</td>
+      <td>{% if r.last %}<a href="/transactions?q={{ r.last.tx.payee|urlencode }}&start={{ r.last.tx.posted_date }}&end={{ r.last.tx.posted_date }}">{{ r.last.tx.posted_date }}</a>
+          <small class="muted">{{ r.last.tx.amount_cents|money }}</small>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="nowrap"><a class="small" href="?edit={{ s.id }}#edit">edit</a>
+        <form method="post" action="/schedules/{{ s.id }}"><input type="hidden" name="action" value="toggle"><button class="linkbtn small">{{ 'pause' if s.active else 'resume' }}</button></form>
+        <form method="post" action="/schedules/{{ s.id }}/delete" class="confirm" data-confirm="Delete the schedule “{{ s.name }}”? Your transactions aren't affected."><button class="linkbtn small neg">delete</button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+
+{% if editing %}
+<section class="card" id="edit">
+  <h2>Edit “{{ editing.name }}”</h2>
+  {{ sched_form(editing, '/schedules/' ~ editing.id, 'Save') }}
+  <p class="small"><a href="/schedules">Cancel</a></p>
+</section>
+{% endif %}
+
+{% if suggestions %}
+<section class="card">
+  <h2>Suggested from your history</h2>
+  <p class="muted small">These repeat at a steady interval with a similar amount and aren't covered by a schedule yet.</p>
+  <table>
+    <thead><tr><th>Payee</th><th>Account</th><th>How often</th><th class="num">Typical amount</th><th>Seen</th><th></th></tr></thead>
+    {% for g in suggestions %}
+    <tr><td>{{ g.name }}</td><td class="muted">{{ g.account_name }}</td><td>{{ freq_names[g.frequency] }}</td>
+      <td class="num {{ 'pos' if g.amount_cents > 0 }}">{{ g.amount_cents|money }}{% if g.tolerance_pct %} <small class="muted">varies</small>{% endif %}</td>
+      <td class="muted small">{{ g.count }}×, last {{ g.last_date }}{% if g.next_date %}<br>next ≈ {{ g.next_date }}{% endif %}</td>
+      <td><form method="post" action="/schedules">
+        {% for k in ['name', 'account_id', 'payee_match', 'frequency', 'start_date', 'tolerance_pct', 'category_id'] %}<input type="hidden" name="{{ k }}" value="{{ g[k] if g[k] is not none else '' }}">{% endfor %}
+        <input type="hidden" name="amount" value="{{ '%.2f'|format((g.amount_cents|abs) / 100) }}">
+        <input type="hidden" name="direction" value="{{ 'in' if g.amount_cents > 0 else 'out' }}">
+        <button class="btn small">+ Add schedule</button></form></td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+
+<details class="card" {{ 'open' if not summary or (error and not editing) }}>
+  <summary><h2>Add a schedule</h2></summary>
+  {{ sched_form({}, '/schedules', 'Add schedule') }}
+  <p class="muted small">A payment counts for a due date if it's in the same account, in the same direction, within the amount range,
+    and (if you fill it in) its description contains your text — anywhere from a few days before to about a week after the due date.
+    Monthly dates keep the first date's day; for the 31st, shorter months use their last day.</p>
+</details>
+{% endblock %}

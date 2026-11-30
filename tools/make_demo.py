@@ -40,14 +40,15 @@ def main(target: str) -> None:
         c.post("/accounts", data={"name": "Emergency Savings", "institution": "Sample Bank", "type": "savings",
                                   "opening_balance": "9000"})
 
-        checking = [("RENT PAYMENT", -1, 2100, 2100, 1), ("CITY UTILITIES", -1, 70, 140, 1),
-                    ("METRO INTERNET", -1, 65, 65, 1), ("TRANSFER TO SAVINGS", -1, 400, 400, 1),
-                    ("INTEREST PAID", +1, 2, 6, 1)]
+        # (description, sign, min, max, times a month[, fixed day of month for bills])
+        checking = [("RENT PAYMENT", -1, 2100, 2100, 1, 1), ("CITY UTILITIES", -1, 95, 125, 1, 20),
+                    ("METRO INTERNET", -1, 65, 65, 1, 14), ("TRANSFER TO SAVINGS", -1, 400, 400, 1, 2),
+                    ("INTEREST PAID", +1, 2, 6, 1, 28)]
         card = [("FRESHMART GROCERY", -1, 35, 190, 4), ("CORNER BAKERY CAFE", -1, 4, 9, 5),
                 ("TACO PALACE", -1, 12, 38, 3), ("QUICKFUEL STATION", -1, 30, 62, 3),
-                ("BIGBOX STORE", -1, 20, 240, 2), ("STREAMFLIX", -1, 15.49, 15.49, 1),
+                ("BIGBOX STORE", -1, 20, 240, 2), ("STREAMFLIX", -1, 15.49, 15.49, 1, 21),
                 ("RIDEGO TRIP", -1, 9, 34, 2), ("CITY PHARMACY", -1, 8, 45, 1),
-                ("ONLINE MARKETPLACE", -1, 12, 260, 3), ("GYMPLUS MEMBERSHIP", -1, 39, 39, 1)]
+                ("ONLINE MARKETPLACE", -1, 12, 260, 3), ("GYMPLUS MEMBERSHIP", -1, 39, 39, 1, 4)]
 
         def ofx(rows):
             body = "".join(f"<STMTTRN><TRNTYPE>X<DTPOSTED>{d:%Y%m%d}<TRNAMT>{a:.2f}<FITID>{i}<NAME>{n}</STMTTRN>"
@@ -57,9 +58,11 @@ def main(target: str) -> None:
         def gen(spec):
             rows, m = [], start
             while m <= today:
-                for name, sign, lo, hi, n in spec:
+                for name, sign, lo, hi, n, *fixed in spec:
                     for _ in range(random.randint(max(1, n - 1), n + 1) if n > 1 else 1):
-                        d = m + timedelta(days=random.randint(0, 27))
+                        # bills post on their day (or up to 2 days later, like real statements)
+                        d = (m.replace(day=fixed[0]) + timedelta(days=random.choice((0, 0, 1, 2)) if name !=
+                             "TRANSFER TO SAVINGS" else 0)) if fixed else m + timedelta(days=random.randint(0, 27))
                         if d <= today:
                             rows.append((d, sign * round(random.uniform(lo, hi), 2), name))
                 m = (m.replace(day=28) + timedelta(days=4)).replace(day=1)
@@ -142,6 +145,28 @@ def main(target: str) -> None:
         dining = [(today - timedelta(days=d), -round(random.uniform(18, 60), 2), "TACO PALACE") for d in (33, 21, 12, 4)]
         c.post("/import", data={"account_id": "5"}, files={"file": ("rotating-card.ofx", ofx(dining))})
         c.post("/rules/apply", data={"scope": "uncategorized"})
+        # schedules: accept every suggestion from the history, plus a quarterly bill that was missed
+        from app import schedules as sched_mod
+        with db.connect() as conn:
+            sugg = sched_mod.suggestions(conn)
+        for g in sugg:
+            c.post("/schedules", data={**{k: "" if g[k] is None else str(g[k]) for k in
+                                          ("name", "account_id", "payee_match", "frequency", "start_date",
+                                           "tolerance_pct", "category_id")},
+                                       "amount": f"{abs(g['amount_cents']) / 100:.2f}",
+                                       "direction": "in" if g["amount_cents"] > 0 else "out"})
+        c.post("/schedules", data={"name": "Car insurance", "account_id": "1", "payee_match": "AUTO INSURANCE",
+                                   "amount": "380", "direction": "out", "tolerance_pct": "5", "frequency": "quarterly",
+                                   "start_date": (today - timedelta(days=18)).isoformat(),
+                                   "category_id": cat("Transportation")})
+        # budget rollover for Dining, from three months ago
+        ro_month = (today.replace(day=1) - timedelta(days=75)).strftime("%Y-%m")
+        c.post("/budgets", data={"month": ro_month, "scope": "default", f"ro_shown_{cat('Dining')}": "1",
+                                 f"ro_{cat('Dining')}": "1"})
+        # a saved custom report
+        c.post("/reports/custom/save", data={"name": "Food merchants by month", "measure": "spending",
+                                             "group": "merchant", "by_month": "1", "period": "6m",
+                                             "category": cat("Food"), "view": "bar"})
         # a second organisation
         c.post("/orgs", data={"name": "Rental Property"})
         c.post("/accounts", data={"name": "Rental Checking", "type": "checking", "opening_balance": "2500"})  # now open: Rental

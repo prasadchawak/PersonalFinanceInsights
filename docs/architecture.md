@@ -2,7 +2,7 @@
 
 How Personal Finance Insights is built, and why. Read this before changing anything structural. For day-to-day development (setup, tests, conventions, adding a page), see [development.md](development.md).
 
-**Contents:** [Goals](#goals-and-constraints) · [System overview](#system-overview) · [Modules](#modules) · [Request lifecycle](#request-lifecycle) · [Security model](#security-model) · [Storage and organisations](#storage-and-organisations) · [Data model](#data-model) · [Lines and report views](#lines-and-report-views) · [Import pipeline](#import-pipeline) · [Rules engine](#rules-engine) · [Categories](#categories) · [Budgets and reports](#budgets-and-reports) · [Charts](#charts) · [Rewards engine](#rewards-engine) · [Schema changes](#schema-changes-and-migrations) · [Design decisions](#design-decisions)
+**Contents:** [Goals](#goals-and-constraints) · [System overview](#system-overview) · [Modules](#modules) · [Request lifecycle](#request-lifecycle) · [Security model](#security-model) · [Storage and organisations](#storage-and-organisations) · [Data model](#data-model) · [Lines and report views](#lines-and-report-views) · [Import pipeline](#import-pipeline) · [Rules engine](#rules-engine) · [Categories](#categories) · [Budgets and reports](#budgets-and-reports) · [Charts](#charts) · [Schedules](#schedules) · [Linked transfers](#linked-transfers) · [Undo and redo](#undo-and-redo) · [Local API](#local-python-api) · [Rewards engine](#rewards-engine) · [Schema changes](#schema-changes-and-migrations) · [Design decisions](#design-decisions)
 
 ## Goals and constraints
 
@@ -28,8 +28,8 @@ flowchart LR
             U["Uvicorn<br/>bound to 127.0.0.1"]
             M["Security & org middleware<br/>app/main.py"]
             R["Routes<br/>app/main.py"]
-            D["Domain modules<br/>rules, categories, splits,<br/>budgets, reports, charts, rewards"]
-            I["Importers<br/>ofx.py, csv_import.py"]
+            D["Domain modules<br/>rules, categories, splits, budgets,<br/>reports, charts, rewards, schedules,<br/>transfers, history"]
+            I["Importers<br/>ofx.py, qif.py, csv_import.py"]
             T["Jinja2 templates<br/>+ static CSS/JS"]
         end
         subgraph DATA["data/ folder"]
@@ -71,6 +71,11 @@ Everything is server-rendered HTML. The browser receives a complete page for eve
 | `app/charts.py` | Pure functions returning SVG markup: donut, horizontal bars, columns, lines, progress | — |
 | `app/rewards.py` | Card catalog, card programs and earn rules, earn calculation with caps, best card, missed rewards, alerts | `categories` |
 | `app/data/card_catalog.json` | Built-in public card terms, **generated** by `tools/build_card_catalog.py` | — |
+| `app/schedules.py` | Recurring bills/income: due dates, matching to transactions, statuses, forecast, suggestions from history | `services` |
+| `app/transfers.py` | Pairing the two sides of a transfer: candidates, auto-link on import, link/unlink, unpaired list | — |
+| `app/history.py` | Undo/redo: snapshots of transactions before an edit, restore, redo | — |
+| `app/api.py` | Read-only Python API for your own scripts (`Book`) | `reports`, `budgets`, `schedules` |
+| `app/importers/qif.py` | QIF → `ParsedTxn` | `normalize` |
 | `app/backup.py` | Consistent snapshot of every organisation database + the registry | `db`, `orgs` |
 | `app/templates/` | Jinja2 pages; `base.html` has the navigation and org switcher, `_macros.html` shared bits | — |
 | `app/static/` | `style.css` (light and dark), `app.js` | — |
@@ -157,6 +162,10 @@ erDiagram
     accounts ||--o{ rules : "limits (optional)"
     accounts ||--o| card_programs : "credit card setup"
     card_programs ||--o{ earn_rules : "bonus rates"
+    transactions |o--o| transactions : "transfer_id (other side)"
+    accounts ||--o{ schedules : "paid from / into"
+    categories |o--o{ schedules : "planned as"
+    schedules ||--o{ schedule_skips : "dates not expected"
 
     accounts {
         int id PK
@@ -248,8 +257,36 @@ erDiagram
         text end_date
         int activated
     }
+    schedules {
+        int id PK
+        int account_id FK
+        text payee_match "description contains"
+        int amount_cents "negative = bill"
+        int tolerance_pct "0 = exact"
+        text frequency "weekly ... yearly"
+        text start_date "first due date"
+        text end_date
+        int active
+    }
+    schedule_skips {
+        int schedule_id PK
+        text due_date PK
+    }
+    saved_reports {
+        int id PK
+        text name
+        text params_json
+    }
+    history {
+        int id PK
+        text label
+        text state_json "rows before the change"
+        int undone
+    }
 
 ```
+
+Columns not drawn above: `transactions.transfer_id` (the other side of a linked transfer, `ON DELETE SET NULL`) and `transactions.transfer_external` (1 = other side isn't tracked here), and `categories.rollover_from` (`yyyy-mm` budget rollover started, or NULL).
 
 `rules.match_type` and `rules.pattern` are left over from version 1 (one text test per rule). They're kept so old databases open; `db.init()` copies them into `rule_conditions` once. New code reads only `rule_conditions`.
 
@@ -278,7 +315,9 @@ flowchart TD
     A["Upload on /import<br/>(≤ 20 MB)"] --> B["Decode: UTF-8 (BOM) → cp1252 → latin-1"]
     B --> C{"OFX / QFX?"}
     C -- yes --> D["ofx.parse<br/>fingerprint = FITID"]
-    C -- no --> E["csv_import.read_rows<br/>find_header_row"]
+    C -- no --> Q{"QIF?"}
+    Q -- yes --> QP["qif.parse<br/>fingerprint like CSV"]
+    Q -- no --> E["csv_import.read_rows<br/>find_header_row"]
     E --> F{"Saved layout for this<br/>header fingerprint?"}
     F -- yes --> G["csv_import.parse with saved mapping"]
     F -- no --> H["Write data/staging/token.csv + .json<br/>(remembers account and organisation)"]
@@ -286,10 +325,12 @@ flowchart TD
     I -->|"Import (optionally save layout)"| G
     G --> J["fingerprint = hash(date, amount,<br/>description, n-th occurrence in file)"]
     D --> K["services.store"]
+    QP --> K
     J --> K
     K --> L["clean_payee → first matching rule<br/>(category, rename, exclude)"]
     L --> M["INSERT OR IGNORE<br/>UNIQUE(account_id, fingerprint)"]
-    M --> N["imports row: new / duplicate counts<br/>→ result page (Undo available)"]
+    M --> X["transfers.auto_link(new ids):<br/>clear matches that look like transfers"]
+    X --> N["imports row: new / duplicate counts<br/>→ result page (Undo available)"]
 ```
 
 - Duplicates are dropped by the database's `UNIQUE(account_id, fingerprint)` constraint, not by searching, so re-importing is always safe.
@@ -330,10 +371,81 @@ flowchart TD
 - `reports.period_range` turns a preset (`this_month`, `last_month`, `3m`, `6m`, `12m`, `ytd`, `last_year`, `all`, `custom`) into an inclusive `yyyy-mm-dd` range. Anything unknown means this month.
 - `reports.category_totals(level=n)` rolls each line up to its ancestor at level *n*. Transfers are never counted as spending or income.
 - Net worth uses raw `transactions` plus opening balances at each month end.
+- **Rollover:** `budgets.rollover_carry(month)` sums *budget − spent* (spent including descendants, from `report_lines`) for every month from `categories.rollover_from` up to the month before, for each category with rollover on. `overview` adds it as `carry` and `available = budget + carry`, and uses `available` for *left*, the bar and *over*. Carries count in totals by the same "no covering ancestor" rule as budgets.
+- **Custom reports:** `reports.custom(start, end, measure, group, by_month, account, category)` reads `report_lines` once and groups in Python (category level via `Tree.at_level`, merchant, account, month, weekday), folding the tail beyond 25 groups into *Everything else*. Saved reports are rows in `saved_reports` holding the query parameters, so relative periods stay relative.
 
 ## Charts
 
 `app/charts.py` returns SVG strings (wrapped in `Markup`) that templates embed directly. No JavaScript and no chart library. At most 8 slices or bars per chart (7 named + "Other"), so colours are never reused. Colours come from CSS classes (`.s1`…`.s8`, `.s-other`) so dark mode is handled in `style.css`, and every mark has an SVG `<title>` for the hover tooltip. Every chart has a table under it with the same numbers.
+
+## Schedules
+
+All in `app/schedules.py`. A schedule is an expectation, never a transaction: nothing is ever inserted. Like rewards, matching is computed whenever a page needs it, so editing a schedule, importing, or recategorising updates every status at once.
+
+```mermaid
+flowchart TD
+    S[("schedules<br/>+ schedule_skips")] --> DD["due_dates(schedule, from, to)<br/>monthly keeps the first date's day,<br/>clamped to month end; twice a month = day and day+14"]
+    DD --> W["For each due date: window<br/>[due − early, due + late] by frequency"]
+    TX[("transactions in that account")] --> F["Candidates: same direction, amount within<br/>tolerance, description contains payee text"]
+    W --> M{"Unused candidate<br/>in the window?"}
+    F --> M
+    M -- "yes (closest)" --> P["paid"]
+    M -- no --> K{"Skipped?"}
+    K -- yes --> SK["skipped"]
+    K -- no --> T{"Due date vs today"}
+    T -- "future" --> U["upcoming"]
+    T -- "past, within late window" --> DU["due"]
+    T -- "past the late window" --> MI["missed"]
+    U & DU --> FC["forecast(): balance + unpaid due/upcoming amounts per account"]
+    H[("400 days of transactions")] --> SG["suggestions(): same account + payee + direction,<br/>≥3 payments, amounts within 20% of median,<br/>steady interval → frequency"]
+```
+
+- `compute(today, horizon_days, history_days)` returns `Occurrence`s (schedule, due, status, matched tx). `summary()` derives next due / last paid / missed per schedule; the Overview and Schedules page use these.
+- Windows (`WINDOWS`): weekly 2/3 days, every 2 weeks and twice a month 3/4, monthly 4/7, quarterly 5/10, yearly 7/14 (early/late).
+- *Twice a month* is detected separately from *every 2 weeks*: gaps of 10–19 days whose days of the month fall into exactly two clusters.
+
+## Linked transfers
+
+All in `app/transfers.py`; the link is `transactions.transfer_id` on **both** sides, pointing at each other.
+
+```mermaid
+flowchart LR
+    I["services.store<br/>(new transaction ids)"] --> A["auto_link(ids)"]
+    A --> C["candidates(): self-join on<br/>amount = −amount, different accounts,<br/>|date gap| ≤ 5, both unlinked,<br/>not split, not external"]
+    C --> U{"Unique on both sides<br/>and looks like a transfer?"}
+    U -- yes --> L["link(a, b): set transfer_id both ways;<br/>transfer category unless hand-set"]
+    U -- no --> P["Suggested on /transfers"]
+    P -->|"⇄ Link / Link all"| L
+    L -->|"unlink / ON DELETE SET NULL"| N["unlinked"]
+```
+
+- *Looks like a transfer*: either side already has a transfer-kind category, or the description/memo matches `transfers._WORDS`.
+- Pairs where a side is hand-set (🔒) to an expense or income category are never proposed.
+- `unpaired()` = transfer-kind category, no link, not `transfer_external`. Reports already ignore transfers by category kind, so linking doesn't change any totals; it adds the pairing, the category, and the check.
+
+## Undo and redo
+
+`app/history.py` keeps a stack of snapshots in the organisation's own `history` table.
+
+```mermaid
+sequenceDiagram
+    participant R as Route (edit)
+    participant H as history.py
+    participant DB as transactions + splits
+    R->>H: record(label, ids)  (before the change)
+    H->>DB: snapshot fields + splits of ids
+    H->>H: delete redo entries, insert, keep the last 50
+    R->>DB: make the change
+    R->>H: forget_unchanged(id) keeps only rows that changed
+    Note over R,H: Undo: snapshot current state of those rows,<br/>restore the saved one, store the current as the redo state.<br/>Redo does the same in reverse.
+```
+
+- Snapshot fields: `category_id, category_locked, payee, notes, excluded, transfer_id, transfer_external` and the transaction's splits. Rows deleted since are skipped; a `transfer_id` pointing at a deleted row restores as NULL.
+- **To make a new edit undoable:** call `hid = history.record(c, "Label", ids)` before changing those transactions and `history.forget_unchanged(c, hid)` after. If you add a transaction field users can edit, add it to `history.FIELDS`.
+
+## Local Python API
+
+`app/api.py` exposes `Book`, which opens one organisation's database **read-only** (`mode=ro` and `PRAGMA query_only`) and calls the same functions the pages use (`reports`, `budgets`, `schedules`). It reads the organisation registry directly, so it works with any data folder and without the app running. It's documented in [development.md → Scripting your data](development.md#scripting-your-data).
 
 ## Rewards engine
 
@@ -396,4 +508,7 @@ Step-by-step instructions: [development.md → Changing the database](developmen
 | Import dedupe by fingerprint + UNIQUE constraint | Re-importing is always safe; no fuzzy matching surprises | A bank changing its description text creates new rows |
 | Rewards computed on the fly, not stored | Editing a card's rules or a category instantly updates every estimate | Slower on very large histories (fine for personal data) |
 | Public card catalog in the repo, user's cards only in their database | The repository reveals nothing about anyone's wallet | Terms must be updated by hand |
+| Schedules match transactions; they never create them | Your data stays exactly what the bank sent; a schedule can't double-count | A bill that's paid but not imported yet shows as due/missed |
+| Transfers linked as a pair on both rows | Either side shows where the money went; deleting one side clears the other automatically | Only 1:1 pairs (one payment split across two transfers isn't linked) |
+| Undo by snapshots of the rows touched | Simple, exact, and works for any edit that goes through `history.record` | Only edits to transactions; deletes and settings aren't undoable |
 | Loopback only, no login | Smallest attack surface for a single-user desktop app | Not reachable from a phone (the self-hosted version will add that, with sign-in) |

@@ -2,7 +2,7 @@
 
 Everything you need to change Personal Finance Insights safely. Read [architecture.md](architecture.md) first for how the pieces fit; this page is the how-to. If you are an AI assistant, also read [CLAUDE.md](../CLAUDE.md).
 
-**Contents:** [Set up](#set-up) · [Run while developing](#run-while-developing) · [Tests](#tests) · [Project layout](#project-layout) · [Conventions](#conventions) · [Recipes](#recipes) · [Changing the database](#changing-the-database) · [Demo data and screenshots](#demo-data-and-screenshots) · [Git workflow](#git-workflow) · [Checklist before you commit](#checklist-before-you-commit)
+**Contents:** [Set up](#set-up) · [Run while developing](#run-while-developing) · [Tests](#tests) · [Project layout](#project-layout) · [Conventions](#conventions) · [Recipes](#recipes) · [Changing the database](#changing-the-database) · [Scripting your data](#scripting-your-data) · [Demo data and screenshots](#demo-data-and-screenshots) · [Git workflow](#git-workflow) · [Checklist before you commit](#checklist-before-you-commit)
 
 ## Set up
 
@@ -65,6 +65,7 @@ Always pass `--host 127.0.0.1`. Templates and static files are read from disk, s
 | `tests/test_phase1d.py` | Account delete, sorting, multi-condition (AND) rules, amount conditions and filters, rule priority and *taken by earlier rule*, re-apply options |
 | `tests/test_phase1e.py` | Organisations (isolation, switching, rename/remove), backups, excluding from reports and budgets, upgrading old databases |
 | `tests/test_rewards.py` | Catalog consistency, caps, shared caps, refunds, rotating categories, network acceptance, best card, alerts |
+| `tests/test_planning.py` | Schedules (due dates, matching, grace, suggestions, forecast), linked transfers, rollover, undo/redo, QIF, custom reports, the local API |
 
 ## Project layout
 
@@ -76,7 +77,7 @@ PersonalFinanceInsights/
 │   ├── db.py                settings, connection, schema, DEFAULT_CATEGORIES, views, migrations
 │   ├── orgs.py              organisation registry (data/orgs.db)
 │   ├── normalize.py         dates, amounts, payee cleanup, fingerprints
-│   ├── importers/           ofx.py, csv_import.py → ParsedTxn
+│   ├── importers/           ofx.py, qif.py, csv_import.py → ParsedTxn
 │   ├── services.py          import pipeline, balances, month summary
 │   ├── rules.py             categorisation rules
 │   ├── categories.py        3-level category tree
@@ -85,6 +86,10 @@ PersonalFinanceInsights/
 │   ├── reports.py           report queries
 │   ├── charts.py            SVG charts
 │   ├── rewards.py           credit card rewards engine
+│   ├── schedules.py         recurring bills/income, matching, forecast, suggestions
+│   ├── transfers.py         linked transfers
+│   ├── history.py           undo / redo
+│   ├── api.py               read-only Python API (Book)
 │   ├── data/card_catalog.json   GENERATED: do not edit by hand
 │   ├── backup.py            python -m app.backup
 │   ├── templates/           Jinja2 pages (base.html = layout + nav)
@@ -120,6 +125,8 @@ PersonalFinanceInsights/
 - Optional numeric query/form values go through `_int()` (empty string → `None`).
 - After a successful POST, redirect with **303** (POST → redirect → GET). Pass a short message with `?msg=` or `?error=`.
 - Use `with conn() as c:` in routes; it commits on success.
+- **Every edit to transactions must be undoable:** wrap it in `hid = history.record(c, "Label", ids)` … `history.forget_unchanged(c, hid)` (see [architecture.md → Undo and redo](architecture.md#undo-and-redo)).
+- Dates shown on pages use the `day` / `dayy` filters, not `strftime('%-d')`, which fails on Windows.
 - Plain HTML forms; JavaScript only as progressive enhancement in `app/static/app.js` (no inline scripts; the CSP forbids them).
 - Charts: use `charts.py`; at most 8 series/slices (7 + "Other"); always show a table with the same numbers.
 - Wording on pages: plain and short, sentence case, US English for money words, explain what a destructive action will do before it happens.
@@ -162,7 +169,13 @@ PersonalFinanceInsights/
 
 ### Add an import format
 
-Write `app/importers/<format>.py` returning a list of `ParsedTxn` (see `app/importers/__init__.py`) with a stable `fingerprint` per transaction, detect it in the `upload` route before the CSV path, and pass the list to `services.store`, which does dedupe and rules for you. Add a made-up sample under `tests/samples/`.
+Write `app/importers/<format>.py` returning a list of `ParsedTxn` (see `app/importers/__init__.py`) with a stable `fingerprint` per transaction, detect it in the `upload` route before the CSV path (as `qif.is_qif` does), and pass the list to `services.store`, which does dedupe, rules and transfer linking for you. `app/importers/qif.py` is a small, complete example. Add a made-up sample under `tests/samples/`.
+
+### Add a schedule frequency
+
+1. Add it to `FREQUENCIES`, `WINDOWS` and the `per_year` maps in `app/schedules.py`, and teach `due_dates` how to step.
+2. Add it to the `CHECK` on `schedules.frequency` in `db.SCHEMA`. Existing databases keep the old CHECK, so add a guarded table rebuild in `db._migrate` (see [Changing the database](#changing-the-database)).
+3. Optionally detect it in `_classify` for suggestions. Test `due_dates` and matching.
 
 ### Change the default categories or the card catalog
 
@@ -185,9 +198,44 @@ Then:
 2. Update the ER diagram in [architecture.md](architecture.md#data-model).
 3. Never delete user data in a migration. If something must go, move it aside.
 
+## Scripting your data
+
+`app/api.py` lets you read your data from your own Python scripts: offline, read-only, with the same calculations as the pages. Run scripts with the app's Python from the app folder:
+
+```python
+# my_report.py  →  .venv/bin/python my_report.py   (Windows: .venv\Scripts\python my_report.py)
+from app.api import Book
+
+with Book.open() as book:                          # or Book.open("path/to/data", org="Rental Property")
+    for a in book.accounts():
+        print(f"{a['name']:<20} {a['balance']:>12}")
+    for t in book.transactions(start="2026-01-01", category="Groceries"):
+        print(t["date"], t["payee"], t["amount"], t["category"])
+    print(book.spending_by_category("2026-01-01", "2026-12-31", level=2))
+    print(book.report(measure="spending", group="merchant", by_month=True))
+    print(book.budget("2026-11"))                  # budget, carried, spent, left per category
+    for o in book.upcoming(days=14):
+        print(o["due"], o["name"], o["status"], o["amount"])
+```
+
+| Method | Returns |
+|---|---|
+| `Book.organisations(data_dir=None)` | Every organisation: id, name, database path |
+| `Book.open(data_dir=None, org=None)` | A `Book` for one organisation (name or id; default the first) |
+| `accounts()` | Accounts with `balance` (Decimal) and `balance_cents` |
+| `categories()` | The tree, in order, with `path`, `kind`, `depth` |
+| `transactions(start, end, account, category, search, include_excluded=True)` | One row per line (split parts separately), with `amount` (Decimal), `category` path |
+| `spending_by_category(start, end, level=1)` | Same as the Spending report |
+| `income_vs_expenses(start, end)`, `net_worth(start, end)` | Same as those reports |
+| `report(measure, group, start, end, by_month, account, category)` | Same as the custom report builder |
+| `budget(month)` | Budget, carried over, spent, left per budgeted category |
+| `schedules()`, `upcoming(days=30)` | Schedules with next due / last paid; due and missed items |
+
+The database is opened read-only (any write raises an error), so scripts can't change your data. Write to files of your own (CSV, a spreadsheet) instead. The API makes no network calls; keep it that way in your scripts if your data matters to you.
+
 ## Demo data and screenshots
 
-`tools/make_demo.py <empty-folder>` builds a complete made-up data folder: accounts, about six months of transactions, rules, splits, budgets, a second organisation, and three demo credit cards with rewards set up. It goes through the app's own routes, so it also checks that they work.
+`tools/make_demo.py <empty-folder>` builds a complete made-up data folder: accounts, about six months of transactions (bills on fixed days of the month), rules, splits, budgets with a rollover, schedules (one deliberately missed), linked transfers, a saved custom report, a second organisation, and three demo credit cards with rewards set up. It goes through the app's own routes, so it also checks that they work.
 
 Screenshots in `docs/screenshots/` are produced by `tools/take_screenshots.py` with Playwright (development only, not an app dependency):
 

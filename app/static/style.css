@@ -236,3 +236,33 @@ table.earnrules tr:has(+ tr.editrow) td { border-bottom: 0; }
 details.rowedit summary { cursor: pointer; color: var(--accent); font-size: .82rem; list-style: none; }
 details.rowedit[open] { background: var(--bg); border-radius: 8px; padding: .6rem .8rem; margin-bottom: .4rem; }
 details.rowedit[open] summary { margin-bottom: .6rem; }
+
+/* schedules, transfers, history */
+.warn { color: var(--warn); }
+tr.warnrow td:first-child { box-shadow: inset 3px 0 var(--warn); }
+tr.missed td:first-child { box-shadow: inset 3px 0 var(--neg); }
+.badge { display: inline-block; font-size: .78rem; padding: .05rem .45rem; border-radius: 999px; background: var(--warn-bg); color: var(--warn); white-space: nowrap; }
+.badge.ok { background: transparent; color: var(--pos); border: 1px solid currentColor; }
+.badge.bad { background: transparent; color: var(--neg); border: 1px solid currentColor; }
+.xfer { color: var(--muted); font-size: .85em; white-space: nowrap; }
+.undobar { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.undobar form { display: inline; }
+.pair td { border-bottom: none; }
+.pair + tr td { padding-top: 0; }
+button.linkbtn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+button.linkbtn.neg { color: var(--neg); }
+td form { display: inline; }
+td.nowrap form { margin-left: .4rem; }
+.formgrid label.wide { grid-column: 1 / -1; }
+details.card > summary { cursor: pointer; list-style-position: inside; }
+details.card > summary h2 { display: inline; }
+.scrollx { overflow-x: auto; }
+tr.total td { border-top: 2px solid var(--line); }
+/* 10 navigation items: keep them on one line at laptop widths */
+nav a { padding: .35rem .45rem; font-size: .92rem; }
+.orgswitch select { max-width: 10.5rem; }
+@media (max-width: 1360px) { .local { display: none; } }
+@media (max-width: 1180px) { .brand span { display: none; } }
+button.linkbtn { text-decoration: none; }
+button.linkbtn.small { font-size: .82rem; }
+p form.inline, .notice form.inline { display: inline; }

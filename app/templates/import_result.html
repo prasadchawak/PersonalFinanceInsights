@@ -10,6 +10,7 @@
     <div class="tile"><span>Already had</span><b>{{ result.duplicate }}</b></div>
     <div class="tile"><span>Skipped (unreadable)</span><b class="{{ 'neg' if result.errors }}">{{ result.errors|length }}</b></div>
   </div>
+  {% if result.transfers_linked %}<p class="muted">⇄ Linked {{ result.transfers_linked }} transfer{{ 's' if result.transfers_linked != 1 }} with the matching transaction in another account. <a href="/transfers">Review transfers</a></p>{% endif %}
   {% if result.errors %}<details class="error"><summary>Rows that were skipped</summary><ul>{% for e in result.errors[:50] %}<li>{{ e }}</li>{% endfor %}</ul></details>{% endif %}
   <div class="row">
     <a class="btn primary" href="/transactions?category=none">Categorise new transactions</a>

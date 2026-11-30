@@ -2,7 +2,7 @@
 
 A quick tour of every page. All screenshots use made-up demo data (see [Try it with demo data](#try-it-with-demo-data)). For every option in detail, see the [reference](reference.md); for card rewards, see [Credit card rewards](rewards.md).
 
-**Contents:** [Getting started](#getting-started) · [Importing](#importing-statements) · [Transactions](#working-with-transactions) · [Splitting](#splitting-a-transaction) · [Rules](#rules) · [Categories](#categories) · [Budgets](#budgets) · [Reports](#reports) · [Card rewards](rewards.md) · [Leaving money out of reports](#leaving-money-out-of-reports) · [Organisations](#organisations) · [Troubleshooting](#troubleshooting)
+**Contents:** [Getting started](#getting-started) · [Importing](#importing-statements) · [Transactions](#working-with-transactions) · [Splitting](#splitting-a-transaction) · [Rules](#rules) · [Categories](#categories) · [Budgets](#budgets) · [Schedules](#schedules-bills-and-income) · [Transfers](#linked-transfers) · [Reports](#reports) · [Undo](#undo-and-redo) · [Card rewards](rewards.md) · [Leaving money out of reports](#leaving-money-out-of-reports) · [Organisations](#organisations) · [Troubleshooting](#troubleshooting)
 
 ## Getting started
 
@@ -13,11 +13,11 @@ A quick tour of every page. All screenshots use made-up demo data (see [Try it w
 
 <img src="screenshots/overview.png" alt="Overview page: monthly totals, spending pie, account balances, budgets closest to their limit, and income vs expenses" width="900">
 
-*Overview: this month's totals, spending by category, balances, the budgets closest to their limit, and the last six months.*
+*Overview: this month's totals, spending by category, balances, the budgets closest to their limit, bills and income due in the next 10 days (and any missed), which card to use, and the last six months.*
 
 ## Importing statements
 
-- Download **OFX / QFX** ("Quicken" / "Web Connect") from your bank if it's offered: it imports with no setup.
+- Download **OFX / QFX** ("Quicken" / "Web Connect") from your bank if it's offered: it imports with no setup. **QIF** files (older Quicken format) work the same way.
 - With **CSV**, the first file from each bank opens this mapping screen. Check the guessed columns and the preview, then import. Purchases must show red (negative). If they don't, tick **Flip sign**. The layout is remembered, so next time it's one click.
 - Re-importing overlapping dates is safe, because duplicates are skipped. Every import can be **undone** from the import history.
 
@@ -30,6 +30,8 @@ A quick tour of every page. All screenshots use made-up demo data (see [Try it w
 - **Bulk edit:** tick rows (the header box ticks the whole page) or choose *all matching this filter*, then set a category, or **⊘ Exclude from reports** / **Include again**.
 - On each row: **split** · **+ rule** (make a rule from this payee) · **edit** (rename the payee, add a note, exclude from reports). 🔒 means the category was set by hand, so rules won't change it.
 - **Export CSV** downloads exactly what the current filter shows.
+- **↶ Undo / ↷ Redo** at the top reverse your last changes (see [Undo and redo](#undo-and-redo)).
+- **⇄ to/from *account*** under a payee means it's one side of a [linked transfer](#linked-transfers).
 
 <img src="screenshots/transactions.png" alt="Transactions list with filters, sortable headers and two rows ticked for bulk edit" width="900">
 
@@ -69,7 +71,34 @@ Use a *transfer* kind for card payments and moves between your own accounts, so 
 
 Type a monthly amount next to any category. Then choose to save it as your **usual monthly budget**, or **only for this month** (enter 0 to skip a category for one month). A parent's spending includes its subcategories, and totals never count a parent and its children twice. Bars turn amber at 90% and red with **⚠ over** past 100%.
 
-<img src="screenshots/budgets.png" alt="Budgets page with progress bars; two categories over budget" width="900">
+**↻ Roll over** (per category): what's left of the budget carries into the next month, and overspending is taken off next month's. The **Carried in** column shows the amount, and *Left* includes it. It starts from the month you tick it, so old months never count.
+
+<img src="screenshots/budgets.png" alt="Budgets page with progress bars, a Roll over column and an amount carried into Dining" width="900">
+
+## Schedules (bills and income)
+
+**Schedules** lists your recurring bills and income: rent, utilities, subscriptions, salary. For each one you give the account, the expected amount (and how much it may vary), how often, the first due date, and optionally text the description contains. Nothing is ever posted for you: each due date is **matched to an imported transaction**, so the page shows:
+- **Coming up** in the next 7–90 days, with **due, not seen yet** (date passed, still within a few days' grace) and **⚠ missed** (no matching payment arrived). **skip** marks one date as not expected.
+- A **cash-flow forecast** per account: today's balance plus every scheduled amount not yet paid, with the lowest point and its date.
+- **Suggested from your history:** payments that repeat at a steady interval with a similar amount. **+ Add schedule** creates it in one click.
+- Every schedule with its next due date and when it was last paid. You can edit, pause or delete it.
+
+The next 10 days of bills and income, and anything missed, also appear on the **Overview**.
+
+<img src="screenshots/schedules.png" alt="Schedules page: upcoming and missed bills, cash-flow forecast and the list of schedules" width="900">
+
+## Linked transfers
+
+Paying a card from checking shows up twice, once in each account. **Transfers** (button on Transactions) pairs the two sides: opposite amounts, different accounts, at most 5 days apart.
+- **Clear matches** that look like transfers (a transfer category, or words like *payment*, *transfer*, *autopay*) are linked automatically when you import, and the import result says how many.
+- Other possible pairs are listed with **⇄ Link**, and **Link all clear matches** does them in one go.
+- Linking gives both sides a transfer category (unless you set one by hand), so they're never counted as spending or income.
+- **Transfers with no other side** lists transfer-category transactions with nothing matching. Either import the other account, or click **other side not tracked** for accounts you don't keep here.
+- Linked transactions show **⇄ to/from *account*** on Transactions; **edit → unlink transfer** separates them.
+
+<img src="screenshots/transfers.png" alt="Transfers page with counts and recently linked card payments and savings transfers" width="900">
+
+<img src="screenshots/transactions-transfers.png" alt="Transactions showing card payments marked as linked transfers" width="900">
 
 ## Reports
 
@@ -90,6 +119,14 @@ Every report has a period picker (this month … all time, or custom dates), an 
 <img src="screenshots/report-income-vs-expenses.png" alt="Income vs expenses by month, with net and savings rate" width="900">
 
 <img src="screenshots/report-merchants.png" alt="Top merchants as a bar chart with counts, averages and totals" width="900">
+
+**＋ Build your own** makes any report from four choices: **what** (spending, income, net, or number of transactions), **by** (category at level 1, 2 or 3, merchant, account, month, or day of the week), **month by month** or not, and filters (period, account, category). Name it and **Save** to keep it under *Saved reports*.
+
+<img src="screenshots/report-custom.png" alt="Custom report: Food spending by merchant, month by month, with a line chart, table and saved reports" width="900">
+
+## Undo and redo
+
+**↶ Undo** on Transactions reverses your last change: a category set on one or many transactions, a split, a rename or note, excluding, re-running rules, or linking a transfer. **↷ Redo** puts it back. The last 50 changes are kept. Imports have their own **Undo** in the import history. Deleting things (accounts, categories, rules, schedules, organisations) and editing budgets, rules or schedules can't be undone here.
 
 ## Leaving money out of reports
 

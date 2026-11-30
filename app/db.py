@@ -147,6 +147,45 @@ CREATE TABLE IF NOT EXISTS rule_conditions (
 );
 CREATE INDEX IF NOT EXISTS ix_rule_cond ON rule_conditions(rule_id);
 
+-- Recurring transactions (bills, salary...). Matching to real transactions is computed; see schedules.py.
+CREATE TABLE IF NOT EXISTS schedules (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    payee_match TEXT,                     -- description contains this (empty = any payee)
+    amount_cents INTEGER NOT NULL,        -- expected amount, negative = money out
+    tolerance_pct INTEGER NOT NULL DEFAULT 10,  -- 0 = exact amount
+    category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    frequency TEXT NOT NULL CHECK (frequency IN ('weekly','biweekly','semimonthly','monthly','quarterly','yearly')),
+    start_date TEXT NOT NULL,             -- first due date; later dates keep its day of month
+    end_date TEXT,                        -- NULL = no end
+    active INTEGER NOT NULL DEFAULT 1,
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS schedule_skips (
+    schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+    due_date TEXT NOT NULL,
+    PRIMARY KEY (schedule_id, due_date)
+);
+
+-- Custom reports saved from the report builder.
+CREATE TABLE IF NOT EXISTS saved_reports (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    params_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Undo / redo of edits to transactions. See history.py.
+CREATE TABLE IF NOT EXISTS history (
+    id INTEGER PRIMARY KEY,
+    label TEXT NOT NULL,
+    state_json TEXT NOT NULL,             -- rows as they were before the change (or before the undo, for redo)
+    undone INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS rules (
     id INTEGER PRIMARY KEY,
     priority INTEGER NOT NULL DEFAULT 100,  -- lower runs first; first match wins
@@ -223,6 +262,11 @@ ADDED_COLUMNS = [
     ("transactions", "excluded", "INTEGER NOT NULL DEFAULT 0"),
     ("categories", "excluded", "INTEGER NOT NULL DEFAULT 0"),
     ("rules", "set_excluded", "INTEGER NOT NULL DEFAULT 0"),
+    # Linked transfers: the transaction on the other side; external = other side isn't tracked here.
+    ("transactions", "transfer_id", "INTEGER REFERENCES transactions(id) ON DELETE SET NULL"),
+    ("transactions", "transfer_external", "INTEGER NOT NULL DEFAULT 0"),
+    # Budget rollover: carry unspent/overspent amounts forward from this month (yyyy-mm); NULL = off.
+    ("categories", "rollover_from", "TEXT"),
 ]
 
 
@@ -260,6 +304,7 @@ def init(conn: sqlite3.Connection) -> None:
     _migrate(conn)
     conn.executescript(SCHEMA)
     _add_columns(conn)
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_tx_transfer ON transactions(transfer_id)")
     conn.executescript(LINES_VIEW)
     # Rules made before conditions existed: turn their single text test into a condition.
     conn.execute("""INSERT INTO rule_conditions(rule_id, field, op, value)

@@ -158,6 +158,11 @@ Add a `({description words}, {allowed networks})` pair, add a test in `tests/tes
 | Payee clean-up | `_PAYEE_NOISE` in `app/normalize.py` | Regexes removed from bank descriptions (card numbers, store numbers, POS/ACH words). Keep the last pattern (whitespace) last. Users can rename payees with rules. |
 | Account types | `ACCOUNT_TYPES` in `app/main.py` **and** the `CHECK` on `accounts.type` in `db.SCHEMA` | Changing the CHECK needs a table rebuild: see [Changing the database](development.md#changing-the-database). |
 | Rewards reminders | `alerts()` in `app/rewards.py` | Thresholds: cap 80% used, bonus ending within 21 days, card unused 150 days, terms older than 183 days. |
+| Transfer words | `_WORDS` in `app/transfers.py` | Description words that make a clear pair "look like a transfer" so it's linked on import. Add your bank's wording (e.g. its payment text). |
+| Transfer pairing window | `WINDOW_DAYS` in `app/transfers.py` (5) | How many days apart the two sides may be. |
+| Schedule matching windows | `WINDOWS` in `app/schedules.py` | Days early / late a payment still counts for a due date, per frequency. |
+| Schedule suggestions | `suggestions()` and `_classify()` in `app/schedules.py` | At least 3 payments, amounts within 20% of the median, interval ranges per frequency, "stopped" cut-offs. |
+| Undo history length | `KEEP` in `app/history.py` (50) | Changes kept per organisation. |
 
 ## After any change
 
