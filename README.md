@@ -49,8 +49,13 @@ The first start takes about a minute to set up, then the app opens at http://127
 
 ## Roadmap
 
-- **Next:** PDF export of reports; mortgage extra-payment scenarios.
+- **In progress:** scheduled (recurring) transactions and upcoming bills, linked transfers between accounts, budget rollover.
+- **Next:** sync between your own trusted devices, PDF export of reports, mortgage extra-payment scenarios.
 - **Self-hosted version:** Docker image, passkey sign-in, encrypted backups, running on a home server so you can use it from your phone.
+
+## Releases
+
+See the [changelog](CHANGELOG.md). Each release is a `release/v<N>` branch.
 
 ## License
 
