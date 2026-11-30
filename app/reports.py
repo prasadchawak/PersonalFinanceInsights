@@ -209,3 +209,94 @@ def excluded_summary(conn, start: str, end: str, account: int | None = None) -> 
                COALESCE(SUM(CASE WHEN t.amount_cents > 0 THEN t.amount_cents END), 0)
         FROM tx_lines t WHERE {where} AND t.excluded = 1""", args).fetchone()
     return {"n": n, "out": out_c, "in": in_c, "start": start, "end": end, "account": account}
+
+
+# ---------------------------------------------------------------- custom report builder
+
+MEASURES = [("spending", "Spending"), ("income", "Income"), ("net", "Net (income − spending)"),
+            ("count", "Number of transactions")]
+GROUPS = [("category1", "Category (top level)"), ("category2", "Category (level 2)"),
+          ("category3", "Category (level 3)"), ("merchant", "Merchant"), ("account", "Account"),
+          ("month", "Month"), ("weekday", "Day of the week")]
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def custom(conn, start: str, end: str, measure: str = "spending", group: str = "category1",
+           by_month: bool = False, account: int | None = None, category: int | None = None,
+           limit: int = 25) -> dict:
+    """Generic report: one measure, grouped by one dimension, optionally broken down by month.
+
+    Returns {"rows": [{key, label, value, months: {yyyy-mm: value}}], "months": [...], "total": int}.
+    Values follow the measure: spending and income are positive, net can be negative, count is a count.
+    Transfers never count; excluded transactions are left out (report_lines)."""
+    measure = measure if measure in dict(MEASURES) else "spending"
+    group = group if group in dict(GROUPS) else "category1"
+    tree = cats.load(conn)
+    where, args = _where(start, end, account)
+    if category and category in tree.by_id:
+        ids = tree.descendants(category)
+        where += f" AND t.category_id IN ({','.join('?' * len(ids))})"
+        args += ids
+    kinds = {"spending": ("expense",), "income": ("income",)}.get(measure, ("expense", "income"))
+    rows = conn.execute(f"""
+        SELECT t.tx_id, t.posted_date, t.account_id, a.name AS account_name, t.payee, t.amount_cents,
+               t.category_id, {_kind_sql()} AS kind
+        FROM report_lines t LEFT JOIN categories c ON c.id = t.category_id JOIN accounts a ON a.id = t.account_id
+        WHERE {where} AND {_kind_sql()} IN ({','.join('?' * len(kinds))})""", (*args, *kinds)).fetchall()
+
+    def key_of(r):
+        if group.startswith("category"):
+            cid = tree.at_level(r["category_id"], int(group[-1]))
+            c = tree.by_id.get(cid) if cid else None
+            return (cid, c.path if c else "Uncategorised")
+        if group == "merchant":
+            return (r["payee"], r["payee"])
+        if group == "account":
+            return (r["account_id"], r["account_name"])
+        if group == "month":
+            return (r["posted_date"][:7], r["posted_date"][:7])
+        wd = date.fromisoformat(r["posted_date"]).weekday()
+        return (wd, WEEKDAYS[wd])
+
+    def value_of(r):
+        if measure == "count":
+            return 1
+        if measure == "spending":
+            return -r["amount_cents"]
+        if measure == "income":
+            return r["amount_cents"]
+        return r["amount_cents"]          # net: money in minus money out
+
+    acc: dict = {}
+    seen_tx: dict = {}
+    for r in rows:
+        k, label = key_of(r)
+        e = acc.setdefault(k, {"key": k, "label": label, "value": 0, "months": {}})
+        v = value_of(r)
+        if measure == "count":       # a split transaction counts once per group
+            if (k, r["tx_id"]) in seen_tx:
+                continue
+            seen_tx[(k, r["tx_id"])] = 1
+        e["value"] += v
+        m = r["posted_date"][:7]
+        e["months"][m] = e["months"].get(m, 0) + v
+    out = list(acc.values())
+    if group == "month":
+        out.sort(key=lambda x: x["key"])
+    elif group == "weekday":
+        out.sort(key=lambda x: x["key"])
+    else:
+        out.sort(key=lambda x: -abs(x["value"]))
+        if measure in ("spending", "income"):
+            out = [x for x in out if x["value"] > 0]
+        if len(out) > limit:          # fold the long tail into one row
+            rest = out[limit - 1:]
+            other = {"key": None, "label": f"Everything else ({len(rest)})", "value": sum(x["value"] for x in rest),
+                     "months": {}, "other": True}
+            for x in rest:
+                for m, v in x["months"].items():
+                    other["months"][m] = other["months"].get(m, 0) + v
+            out = out[:limit - 1] + [other]
+    months = months_between(start, end) if by_month and rows else []
+    return {"rows": out, "months": months, "total": sum(x["value"] for x in out), "measure": measure,
+            "group": group}

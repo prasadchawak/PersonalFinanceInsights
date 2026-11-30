@@ -15,10 +15,13 @@ How this is enforced: [Architecture → Security model](docs/architecture.md#sec
 
 ## What it does
 
-- **Import** bank statements: OFX/QFX with no setup, or CSV from any bank with a column mapping it remembers. Re-importing is safe and every import can be undone.
+- **Import** bank statements: OFX/QFX/QIF with no setup, or CSV from any bank with a column mapping it remembers. Re-importing is safe and every import can be undone.
 - **Categorise** with a 3-level category tree, bulk edit, split transactions, and rules that combine text, amount and direction conditions.
-- **Budget** monthly, with a usual amount and one-month overrides.
-- **Report** spending and income by category (pie or bar, any level), income vs expenses, trends, merchants and net worth.
+- **Budget** monthly, with a usual amount, one-month overrides, and optional rollover of what's left (or overspent) into next month.
+- **Schedules:** recurring bills and income matched to your transactions automatically: what's paid, what's coming, what was missed, a cash-flow forecast, and schedules suggested from your history.
+- **Linked transfers:** card payments and moves between your accounts are paired across both accounts, so nothing is counted twice and one-sided transfers stand out.
+- **Report** spending and income by category (pie or bar, any level), income vs expenses, trends, merchants and net worth, or **build your own** report and save it.
+- **Undo and redo** for edits to transactions, and a read-only **Python API** for your own scripts.
 - **Leave out** transactions or whole categories that would be counted twice, while keeping balances correct.
 - **Organisations:** separate books (another person, a rental, a business), each in its own database file.
 - **Credit card rewards:** estimated rewards per purchase from 37 built-in card profiles, which card to use for what, and what you're missing, all offline.
@@ -49,7 +52,7 @@ The first start takes about a minute to set up, then the app opens at http://127
 
 ## Roadmap
 
-- **In progress:** scheduled (recurring) transactions and upcoming bills, linked transfers between accounts, budget rollover.
+- **In progress (this branch):** schedules, linked transfers, budget rollover, QIF import, custom reports, undo/redo, local Python API.
 - **Next:** sync between your own trusted devices, PDF export of reports, mortgage extra-payment scenarios.
 - **Self-hosted version:** Docker image, passkey sign-in, encrypted backups, running on a home server so you can use it from your phone.
 

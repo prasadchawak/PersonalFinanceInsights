@@ -13,8 +13,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import budgets as budgets_mod, categories as cats, charts, db, orgs, reports, rewards, rules as rules_mod, services, splits
-from .importers import csv_import, ofx
+from . import budgets as budgets_mod, categories as cats, charts, db, history, orgs, reports, rewards, rules as rules_mod, services, splits
+from . import schedules as sched_mod, transfers
+from .importers import csv_import, ofx, qif
 from .normalize import DATE_FORMATS, header_fingerprint
 
 HERE = Path(__file__).resolve().parent
@@ -46,6 +47,8 @@ def money(cents: int | None) -> str:
 
 
 templates.env.filters["money"] = money
+templates.env.filters["day"] = lambda d: f"{d:%a %b} {d.day}"          # Mon Nov 30 (works on Windows too)
+templates.env.filters["dayy"] = lambda d: f"{d:%b} {d.day}, {d.year}"
 
 
 _ALLOWED_HOSTS = {"127.0.0.1", "localhost", "testserver"}
@@ -135,7 +138,12 @@ def dashboard(request: Request, month: str | None = None):
         recs = rewards.recommendations(c, limit=5) if month == date.today().strftime("%Y-%m") else []
         rw_alerts = len(rewards.alerts(c)) if recs else 0
         for r in budget["rows"]:
-            r["bar"] = charts.progress(r["spent"], r["budget"], width=160) if r["budget"] else None
+            r["bar"] = charts.progress(r["spent"], r["available"], width=160) if r["available"] and r["available"] > 0 else None
+        bills = []
+        if month == date.today().strftime("%Y-%m"):
+            st = sched_mod.compute(c, horizon_days=10, history_days=35)
+            bills = [o for o in st.occurrences if o.status in ("missed", "due", "upcoming")
+                     or (o.status == "paid" and -3 <= o.days <= 0)]
         months = [r[0] for r in c.execute(
             "SELECT DISTINCT substr(posted_date,1,7) FROM transactions ORDER BY 1 DESC LIMIT 36")]
     assets = sum(a["balance_cents"] for a in accounts if a["type"] not in ("credit", "loan"))
@@ -146,7 +154,7 @@ def dashboard(request: Request, month: str | None = None):
         {"name": "Income", "cls": "s1", "values": [d["income"] for d in trend]},
         {"name": "Expenses", "cls": "s2", "values": [d["expense"] for d in trend]}], height=240)
     return render(request, "dashboard.html", accounts=accounts, summary=summary, month=month, months=months,
-                  uncategorized=uncategorized, budget=budget, excluded=excluded, recs=recs, rw_alerts=rw_alerts, assets=assets, debts=debts, spending=spending,
+                  uncategorized=uncategorized, budget=budget, excluded=excluded, recs=recs, rw_alerts=rw_alerts, bills=bills, bill_days=10, assets=assets, debts=debts, spending=spending,
                   pie=charts.donut(spending, size=240), trend_chart=trend_chart, m_start=m_start, m_end=m_end)
 
 
@@ -279,6 +287,10 @@ async def upload(request: Request, account_id: int = Form(...), file: UploadFile
         if ofx.is_ofx(text):
             txns = ofx.parse(text)
             res = services.store(c, account_id, filename, services.sha256(data), "ofx", txns)
+            return render(request, "import_result.html", result=res, filename=filename)
+        if qif.is_qif(text, filename):
+            txns, errors = qif.parse(text)
+            res = services.store(c, account_id, filename, services.sha256(data), "qif", txns, errors)
             return render(request, "import_result.html", result=res, filename=filename)
 
         rows = csv_import.read_rows(text)
@@ -477,7 +489,8 @@ def transactions(request: Request, account: str | None = None, category: str | N
                  month: str | None = None, q: str | None = None, start: str | None = None,
                  end: str | None = None, page: str | None = None, updated: str | None = None,
                  sort: str = "date", dir: str | None = None, amt_op: str | None = None, amt: str | None = None,
-                 amt2: str | None = None, flow: str | None = None, excl: str | None = None):
+                 amt2: str | None = None, flow: str | None = None, excl: str | None = None,
+                 msg: str | None = None):
     page = max(_int(page) or 1, 1)
     sort = sort if sort in SORTS else "date"
     dir = dir if dir in ("asc", "desc") else SORTS[sort][1]
@@ -487,8 +500,10 @@ def transactions(request: Request, account: str | None = None, category: str | N
         total, total_cents = c.execute(
             f"SELECT COUNT(*), COALESCE(SUM(t.amount_cents),0) FROM transactions t{where}", args).fetchone()
         order = SORTS[sort][0].format(d=dir.upper())
-        txns = c.execute(f"""SELECT t.*, a.name AS account_name
+        txns = c.execute(f"""SELECT t.*, a.name AS account_name, pa.name AS transfer_account
                              FROM transactions t JOIN accounts a ON a.id = t.account_id
+                             LEFT JOIN transactions pt ON pt.id = t.transfer_id
+                             LEFT JOIN accounts pa ON pa.id = pt.account_id
                              LEFT JOIN categories c1 ON c1.id = t.category_id
                              LEFT JOIN categories c2 ON c2.id = c1.parent_id
                              LEFT JOIN categories c3 ON c3.id = c2.parent_id{where}
@@ -501,6 +516,7 @@ def transactions(request: Request, account: str | None = None, category: str | N
             f"SELECT DISTINCT tx_id FROM tx_lines WHERE excluded = 1 AND tx_id IN ({','.join('?' * len(page_ids))})",
             page_ids)}
         tx_rewards = _rewards_for(c, txns)
+        undo_state = history.peek(c)
         excl_n, excl_cents = c.execute(
             f"SELECT COUNT(*), COALESCE(SUM(t.amount_cents), 0) FROM transactions t{where}"
             f"{' AND' if where else ' WHERE'} t.id IN (SELECT tx_id FROM tx_lines WHERE excluded = 1)", args).fetchone()
@@ -511,7 +527,8 @@ def transactions(request: Request, account: str | None = None, category: str | N
                   tree=tree, f=f, total=total, total_cents=total_cents, page=page,
                   pages=max(1, -(-total // PAGE_SIZE)), updated=_int(updated), split_map=split_map,
                   sort_defaults={k: v[1] for k, v in SORTS.items()}, amount_ops=AMOUNT_FILTER_OPS,
-                  excluded_ids=excluded_ids, excl_n=excl_n, excl_cents=excl_cents, tx_rewards=tx_rewards)
+                  excluded_ids=excluded_ids, excl_n=excl_n, excl_cents=excl_cents, tx_rewards=tx_rewards,
+                  undo_state=undo_state, msg=msg)
 
 
 def _rewards_for(c, txns) -> dict:
@@ -551,6 +568,8 @@ async def bulk_update(request: Request):
             ids = [r[0] for r in c.execute(f"SELECT t.id FROM transactions t{where}", args)]
         else:
             ids = [i for i in (_int(v) for v in form.getlist("ids")) if i]
+        what = {"exclude": "Exclude from reports", "include": "Include in reports"}.get(action, "Set category")
+        hid = history.record(c, f"{what}: {len(ids)} transaction{'s' if len(ids) != 1 else ''}", ids)
         for chunk in range(0, len(ids), 500):
             part = ids[chunk:chunk + 500]
             ph = ",".join("?" * len(part))
@@ -564,6 +583,7 @@ async def bulk_update(request: Request):
             else:
                 c.execute(f"UPDATE transactions SET category_id = ?, category_locked = 1 WHERE id IN ({ph})",
                           (category_id, *part))
+        history.forget_unchanged(c, hid)
     target = form.get("return_to") or "/transactions"
     if not target.startswith("/transactions"):
         target = "/transactions"
@@ -577,6 +597,8 @@ def update_tx(request: Request, tx_id: int, category_id: str = Form(""), payee: 
               notes: str = Form(None), details_only: str = Form(None), excluded: str = Form(None),
               set_excluded: str = Form(None)):
     with conn() as c:
+        row = c.execute("SELECT payee FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+        hid = history.record(c, f"Edit {row['payee'] if row else 'transaction'}", [tx_id])
         if details_only:
             pass
         else:
@@ -587,6 +609,7 @@ def update_tx(request: Request, tx_id: int, category_id: str = Form(""), payee: 
             c.execute("UPDATE transactions SET notes = ? WHERE id = ?", (notes.strip() or None, tx_id))
         if set_excluded is not None:   # the edit form always sends set_excluded; the checkbox sends excluded
             c.execute("UPDATE transactions SET excluded = ? WHERE id = ?", (1 if excluded else 0, tx_id))
+        history.forget_unchanged(c, hid)
     return back(request, "/transactions")
 
 
@@ -663,7 +686,9 @@ async def split_save(request: Request, tx_id: int):
         return RedirectResponse(f"/transactions/{tx_id}/split?error={quote(' '.join(problems))}", status_code=303)
     try:
         with conn() as c:
+            hid = history.record(c, "Split transaction", [tx_id])
             splits.save(c, tx_id, parts)
+            history.forget_unchanged(c, hid)
     except splits.SplitError as e:
         return RedirectResponse(f"/transactions/{tx_id}/split?error={quote(str(e))}", status_code=303)
     return RedirectResponse(back_to, status_code=303)
@@ -674,7 +699,9 @@ def unsplit(request: Request, tx_id: int):
     with conn() as c:
         first = c.execute("SELECT category_id FROM splits WHERE transaction_id = ? ORDER BY amount_cents LIMIT 1",
                           (tx_id,)).fetchone()
+        hid = history.record(c, "Unsplit transaction", [tx_id])
         splits.remove(c, tx_id, first["category_id"] if first else None)
+        history.forget_unchanged(c, hid)
     return RedirectResponse("/transactions", status_code=303)
 
 
@@ -700,7 +727,8 @@ def budgets_page(request: Request, month: str | None = None, kind: str = "expens
                 keep.update(r["cat"].ancestors)
         rows = [r for r in rows if r["cat"].id in keep]
     for r in rows:
-        r["bar"] = charts.progress(r["spent"], r["budget"]) if r["budget"] else None
+        r["bar"] = charts.progress(r["spent"], r["available"]) if r["available"] and r["available"] > 0 else (
+            charts.progress(r["spent"], 1) if r["available"] is not None and r["spent"] > 0 else None)
     return render(request, "budgets.html", month=month, kind=kind, show=show, ov=ov, rows=rows, prev_m=prev_m,
                   next_m=next_m, msg=msg, label=_mlabel(month), excluded=excluded)
 
@@ -718,6 +746,19 @@ async def budgets_save(request: Request):
     with conn() as c:
         valid = {r[0] for r in c.execute("SELECT id FROM categories")}
         current = budgets_mod.amounts_for(c, month)
+        rollover = {r[0]: r[1] for r in c.execute("SELECT id, rollover_from FROM categories")}
+        for key in form.keys():
+            if key.startswith("ro_shown_"):
+                cid = _int(key[9:])
+                if cid not in valid:
+                    continue
+                want = form.get(f"ro_{cid}") == "1"
+                if want and not rollover.get(cid):
+                    budgets_mod.set_rollover(c, cid, month)
+                    changed += 1
+                elif not want and rollover.get(cid):
+                    budgets_mod.set_rollover(c, cid, None)
+                    changed += 1
         for key, val in form.items():
             if not key.startswith("b_"):
                 continue
@@ -890,8 +931,12 @@ async def _save_rule(request: Request, rule_id: int | None):
                            100 if _int(form.get("priority")) is None else _int(form.get("priority")),
                            set_excluded=form.get("set_excluded") == "on")
             reapply = form.get("reapply") or ("uncategorized" if form.get("apply_now") else "")
-            n = (rules_mod.apply_all(c, only_uncategorized=(reapply == "uncategorized"),
-                                     include_hand_set=(reapply == "force")) if reapply else None)
+            n = None
+            if reapply:
+                hid = history.record(c, "Re-run rules", [r[0] for r in c.execute("SELECT id FROM transactions")])
+                n = rules_mod.apply_all(c, only_uncategorized=(reapply == "uncategorized"),
+                                        include_hand_set=(reapply == "force"))
+                history.forget_unchanged(c, hid)
     except rules_mod.RuleError as e:
         back_to = f"/rules?error={quote(str(e))}" + (f"&edit={rule_id}" if rule_id else "")
         return RedirectResponse(back_to, status_code=303)
@@ -918,7 +963,9 @@ def delete_rule(rule_id: int):
 @app.post("/rules/apply")
 def apply_rules(scope: str = Form("uncategorized")):
     with conn() as c:
+        hid = history.record(c, "Re-run rules", [r[0] for r in c.execute("SELECT id FROM transactions")])
         n = rules_mod.apply_all(c, only_uncategorized=(scope == "uncategorized"), include_hand_set=(scope == "force"))
+        history.forget_unchanged(c, hid)
     return RedirectResponse(f"/rules?applied={n}", status_code=303)
 
 
@@ -1237,3 +1284,256 @@ def rewards_page(request: Request, period: str = "ytd", start: str | None = None
     return render(request, "rewards.html", summ=summ, recs=recs, alerts=alerts, credit_accounts=credit_accounts,
                   pending=pending, period=period, periods=reports.PERIODS, start=s, end=e, chart=chart,
                   legend_items=legend_items)
+
+
+# ---------------------------------------------------------------- schedules (recurring bills / income)
+
+def _sched_form(form) -> dict:
+    from .normalize import parse_amount_cents
+    raw = (form.get("amount") or "").strip()
+    try:
+        amt = abs(parse_amount_cents(raw)) if raw else None
+    except ValueError:
+        raise sched_mod.ScheduleError(f"“{raw}” isn't an amount.")
+    direction = form.get("direction") or "out"
+    if raw.startswith("-"):
+        direction = "out"
+    return {"name": form.get("name"), "account_id": _int(form.get("account_id")), "payee_match": form.get("payee_match"),
+            "amount_cents": amt, "direction": direction, "tolerance_pct": _int(form.get("tolerance_pct")) or 0,
+            "category_id": _int(form.get("category_id")), "frequency": form.get("frequency"),
+            "start_date": form.get("start_date"), "end_date": form.get("end_date"), "notes": form.get("notes")}
+
+
+@app.get("/schedules", response_class=HTMLResponse)
+def schedules_page(request: Request, edit: str | None = None, error: str | None = None, msg: str | None = None,
+                   days: str | None = None):
+    days_n = _int(days) if _int(days) in (7, 14, 30, 60, 90) else 30
+    with conn() as c:
+        summary = sched_mod.summary(c)
+        st = sched_mod.compute(c, horizon_days=days_n, history_days=45)
+        forecast = sched_mod.forecast(c, days=days_n)
+        suggestions = sched_mod.suggestions(c)
+        tree = cats.load(c)
+        accounts = c.execute("SELECT id, name FROM accounts ORDER BY name").fetchall()
+        editing = dict(c.execute("SELECT * FROM schedules WHERE id = ?", (_int(edit),)).fetchone() or {}) if edit else None
+    upcoming = [o for o in st.occurrences if o.status in ("missed", "due", "upcoming")]
+    monthly_out = sum(r["monthly_cents"] for r in summary if r["s"]["active"] and r["monthly_cents"] < 0)
+    monthly_in = sum(r["monthly_cents"] for r in summary if r["s"]["active"] and r["monthly_cents"] > 0)
+    return render(request, "schedules.html", summary=summary, upcoming=upcoming, forecast=forecast,
+                  suggestions=suggestions, cat_list=tree.ordered(), tree=tree, accounts=accounts, editing=editing,
+                  freqs=sched_mod.FREQUENCIES, freq_names=sched_mod.FREQ_NAMES, error=error, msg=msg, days=days_n,
+                  monthly_out=monthly_out, monthly_in=monthly_in, today=date.today())
+
+
+@app.post("/schedules")
+async def schedule_create(request: Request):
+    from urllib.parse import quote
+    form = await request.form()
+    try:
+        with conn() as c:
+            sched_mod.create(c, _sched_form(form))
+    except sched_mod.ScheduleError as e:
+        return RedirectResponse(f"/schedules?error={quote(str(e))}", status_code=303)
+    return RedirectResponse(f"/schedules?msg={quote('Schedule added: ' + (form.get('name') or '').strip())}",
+                            status_code=303)
+
+
+@app.post("/schedules/{sid:int}")
+async def schedule_update(request: Request, sid: int):
+    from urllib.parse import quote
+    form = await request.form()
+    try:
+        with conn() as c:
+            if form.get("action") == "toggle":
+                c.execute("UPDATE schedules SET active = 1 - active WHERE id = ?", (sid,))
+            else:
+                sched_mod.update(c, sid, _sched_form(form))
+    except sched_mod.ScheduleError as e:
+        return RedirectResponse(f"/schedules?edit={sid}&error={quote(str(e))}", status_code=303)
+    return RedirectResponse("/schedules?msg=Saved", status_code=303)
+
+
+@app.post("/schedules/{sid:int}/delete")
+def schedule_delete(sid: int):
+    with conn() as c:
+        c.execute("DELETE FROM schedules WHERE id = ?", (sid,))
+    return RedirectResponse("/schedules?msg=Schedule+deleted", status_code=303)
+
+
+@app.post("/schedules/{sid:int}/skip")
+def schedule_skip(request: Request, sid: int, due: str = Form(...), undo: str = Form(None)):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
+        raise HTTPException(400)
+    with conn() as c:
+        sched_mod.skip(c, sid, due, undo=bool(undo))
+    return back(request, "/schedules")
+
+
+# ---------------------------------------------------------------- linked transfers
+
+@app.get("/transfers", response_class=HTMLResponse)
+def transfers_page(request: Request, msg: str | None = None, error: str | None = None):
+    with conn() as c:
+        cands = transfers.candidates(c)
+        unpaired = transfers.unpaired(c)
+        linked = transfers.linked(c, limit=30)
+        n_linked = c.execute("SELECT COUNT(*) FROM transactions WHERE transfer_id IS NOT NULL AND amount_cents < 0"
+                             ).fetchone()[0]
+        n_external = c.execute("SELECT COUNT(*) FROM transactions WHERE transfer_external = 1").fetchone()[0]
+    auto = [p for p in cands if p["unique"]]
+    return render(request, "transfers.html", cands=cands[:100], n_cands=len(cands), auto=auto, unpaired=unpaired,
+                  linked=linked, n_linked=n_linked, n_external=n_external, msg=msg, error=error,
+                  window=transfers.WINDOW_DAYS)
+
+
+@app.post("/transfers/link")
+def transfer_link(request: Request, out_id: int = Form(...), in_id: int = Form(...)):
+    from urllib.parse import quote
+    try:
+        with conn() as c:
+            hid = history.record(c, "Link transfer", [out_id, in_id])
+            transfers.link(c, out_id, in_id)
+            history.forget_unchanged(c, hid)
+    except ValueError as e:
+        return RedirectResponse(f"/transfers?error={quote(str(e))}", status_code=303)
+    return back(request, "/transfers")
+
+
+@app.post("/transfers/link-all")
+def transfer_link_all():
+    with conn() as c:
+        pairs = [p for p in transfers.candidates(c) if p["unique"]]
+        ids = [i for p in pairs for i in (p["out"]["id"], p["in"]["id"])]
+        hid = history.record(c, f"Link {len(pairs)} transfers", ids)
+        for p in pairs:
+            transfers.link(c, p["out"]["id"], p["in"]["id"])
+        history.forget_unchanged(c, hid)
+    return RedirectResponse(f"/transfers?msg=Linked+{len(pairs)}+transfer{'s' if len(pairs) != 1 else ''}",
+                            status_code=303)
+
+
+@app.post("/transactions/{tx_id:int}/unlink")
+def transfer_unlink(request: Request, tx_id: int):
+    with conn() as c:
+        other = c.execute("SELECT transfer_id FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+        hid = history.record(c, "Unlink transfer", [tx_id] + ([other[0]] if other and other[0] else []))
+        transfers.unlink(c, tx_id)
+        history.forget_unchanged(c, hid)
+    return back(request, "/transfers")
+
+
+@app.post("/transactions/{tx_id:int}/external")
+def transfer_external(request: Request, tx_id: int, undo: str = Form(None)):
+    with conn() as c:
+        hid = history.record(c, "Other side not tracked" if not undo else "Look for other side again", [tx_id])
+        transfers.set_external(c, tx_id, not undo)
+        history.forget_unchanged(c, hid)
+    return back(request, "/transfers")
+
+
+# ---------------------------------------------------------------- undo / redo
+
+@app.post("/undo")
+def undo(request: Request):
+    from urllib.parse import quote
+    with conn() as c:
+        label = history.undo(c)
+    target = "/transactions" + (f"?msg={quote('Undone: ' + label)}" if label else "")
+    return RedirectResponse(target, status_code=303)
+
+
+@app.post("/redo")
+def redo(request: Request):
+    from urllib.parse import quote
+    with conn() as c:
+        label = history.redo(c)
+    target = "/transactions" + (f"?msg={quote('Redone: ' + label)}" if label else "")
+    return RedirectResponse(target, status_code=303)
+
+
+# ---------------------------------------------------------------- custom report builder
+
+CUSTOM_KEYS = ("measure", "group", "by_month", "period", "start", "end", "account", "category", "view")
+
+
+@app.get("/reports/custom", response_class=HTMLResponse)
+def custom_report(request: Request, measure: str = "spending", group: str = "category1", by_month: str | None = None,
+                  period: str = "6m", start: str | None = None, end: str | None = None, account: str | None = None,
+                  category: str | None = None, view: str = "bar", msg: str | None = None):
+    acct, cat = _int(account), _int(category)
+    view = view if view in ("bar", "pie") else "bar"
+    with conn() as c:
+        tree = cats.load(c)
+        s, e = reports.period_range(period, start, end)
+        if period == "all":
+            b = reports.data_bounds(c)
+            s, e = b if b else (date.today().replace(day=1).isoformat(), date.today().isoformat())
+        data = reports.custom(c, s, e, measure, group, bool(by_month), acct, cat)
+        saved = c.execute("SELECT * FROM saved_reports ORDER BY name COLLATE NOCASE").fetchall()
+        accounts = c.execute("SELECT id, name FROM accounts ORDER BY name").fetchall()
+    measure, group = data["measure"], data["group"]
+    is_count = measure == "count"
+    fmt = (lambda v: f"{v // 100:,}") if is_count else None
+    scale = 100 if is_count else 1          # charts work in cents; counts are scaled to fit
+    rows = data["rows"]
+    chart = legend_items = None
+    if rows and data["months"]:
+        top = [r for r in rows if not r.get("other")][:7]
+        chart = charts.lines([_mlabel(m) for m in data["months"]],
+                             [{"name": r["label"], "cls": f"s{i + 1}",
+                               "values": [r["months"].get(m, 0) * scale for m in data["months"]]}
+                              for i, r in enumerate(top)], fmt=fmt, tick_fmt=fmt)
+    elif rows and group in ("month", "weekday"):
+        chart = charts.columns([_mlabel(r["key"]) if group == "month" else r["label"] for r in rows],
+                               [{"name": dict(reports.MEASURES)[measure], "cls": "s1",
+                                 "values": [r["value"] * scale for r in rows]}], fmt=fmt, tick_fmt=fmt)
+    elif rows:
+        items = [{"label": r["label"], "value": r["value"] * scale, "id": None} for r in rows]
+        if view == "pie" and all(i["value"] > 0 for i in items) and not is_count:
+            folded = charts.fold(items)
+            chart = charts.donut(folded)
+            legend_items = folded
+        else:
+            chart = charts.hbars(items, fmt=fmt)
+    params = {"measure": measure, "group": group, "by_month": "1" if by_month else "", "period": period,
+              "start": s if period == "custom" else "", "end": e if period == "custom" else "",
+              "account": acct or "", "category": cat or "", "view": view}
+    return render(request, "custom_report.html", data=data, rows=rows, chart=chart, params=params, start=s, end=e,
+                  measures=reports.MEASURES, groups=reports.GROUPS, periods=reports.PERIODS, accounts=accounts,
+                  cat_list=tree.ordered(), saved=saved, msg=msg, is_count=is_count,
+                  legend_items=legend_items, reports_tabs=REPORTS,
+                  query=request.url.query, month_label=_mlabel,
+                  month_totals={m: sum(r["months"].get(m, 0) for r in rows) for m in data["months"]})
+
+
+@app.post("/reports/custom/save")
+async def custom_report_save(request: Request):
+    from urllib.parse import quote, urlencode
+    form = await request.form()
+    name = (form.get("name") or "").strip()[:80]
+    params = {k: form.get(k) or "" for k in CUSTOM_KEYS}
+    if not name:
+        return RedirectResponse(f"/reports/custom?{urlencode(params)}&msg={quote('Give the report a name to save it.')}",
+                                status_code=303)
+    with conn() as c:
+        c.execute("INSERT INTO saved_reports(name, params_json) VALUES (?, ?)", (name, json.dumps(params)))
+    return RedirectResponse(f"/reports/custom?{urlencode(params)}&msg={quote('Saved “' + name + '”')}",
+                            status_code=303)
+
+
+@app.get("/reports/saved/{rid:int}")
+def saved_report(rid: int):
+    from urllib.parse import urlencode
+    with conn() as c:
+        r = c.execute("SELECT params_json FROM saved_reports WHERE id = ?", (rid,)).fetchone()
+    if not r:
+        raise HTTPException(404)
+    params = {k: v for k, v in json.loads(r[0]).items() if k in CUSTOM_KEYS}
+    return RedirectResponse(f"/reports/custom?{urlencode(params)}", status_code=303)
+
+
+@app.post("/reports/saved/{rid:int}/delete")
+def saved_report_delete(rid: int):
+    with conn() as c:
+        c.execute("DELETE FROM saved_reports WHERE id = ?", (rid,))
+    return RedirectResponse("/reports/custom?msg=Report+deleted", status_code=303)

@@ -70,7 +70,21 @@
   <table>
     {% for r in (brows|sort(attribute='pct', reverse=True))[:6] %}
     <tr><td>{{ r.cat.path }}</td><td>{{ r.bar }}</td>
-        <td class="num">{% if r.over %}<span class="neg">⚠ {{ (r.spent - r.budget)|money }} over</span>{% else %}{{ (r.budget - r.spent)|money }} left{% endif %}</td></tr>
+        <td class="num">{% if r.over %}<span class="neg">⚠ {{ (-r.left)|money }} over</span>{% else %}{{ r.left|money }} left{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+
+{% if bills %}
+<section class="card">
+  <div class="row between"><h2>📅 Bills and income, next {{ bill_days }} days</h2><a class="small" href="/schedules">All schedules →</a></div>
+  <table>
+    {% for o in bills %}
+    <tr class="{{ 'warnrow' if o.status in ('missed', 'due') }}"><td>{{ o.due|day }}</td>
+      <td><a href="/schedules#s{{ o.schedule.id }}">{{ o.schedule.name }}</a> <small class="muted">{{ o.schedule.account_name }}</small></td>
+      <td>{% if o.status == 'missed' %}<span class="neg">⚠ missed</span>{% elif o.status == 'due' %}<span class="warn">due, not seen yet</span>{% elif o.status == 'paid' %}<span class="pos">✓ paid</span>{% elif o.days == 0 %}today{% else %}in {{ o.days }} day{{ 's' if o.days != 1 }}{% endif %}</td>
+      <td class="num {{ 'pos' if o.amount > 0 }}">{{ o.amount|money }}</td></tr>
     {% endfor %}
   </table>
 </section>

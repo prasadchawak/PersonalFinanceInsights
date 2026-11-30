@@ -10,8 +10,14 @@
 {% block content %}
 <div class="row between">
   <h1>Transactions</h1>
-  <a class="btn" href="/export.csv?{{ request.url.query }}">Export CSV</a>
+  <div class="undobar">
+    {% if undo_state.undo %}<form method="post" action="/undo"><button class="btn" title="Undo: {{ undo_state.undo }}">↶ Undo</button></form>{% endif %}
+    {% if undo_state.redo %}<form method="post" action="/redo"><button class="btn" title="Redo: {{ undo_state.redo }}">↷ Redo</button></form>{% endif %}
+    <a class="btn" href="/transfers" title="Link the two sides of payments between your accounts">⇄ Transfers</a>
+    <a class="btn" href="/export.csv?{{ request.url.query }}">Export CSV</a>
+  </div>
 </div>
+{% if msg %}<p class="notice">{{ msg }}{% if undo_state.redo and msg.startswith('Undone') %} — <form method="post" action="/redo" class="inline"><button class="linkbtn">redo</button></form>{% endif %}</p>{% endif %}
 
 <form method="get" class="filters">
   <select name="account" class="autosubmit"><option value="">All accounts</option>
@@ -85,6 +91,7 @@
     <td>{{ t.payee }}{% if t.payee != t.payee_raw %}<br><small class="muted">{{ t.payee_raw }}</small>{% endif %}
         {% if t.memo %}<br><small class="muted">{{ t.memo }}</small>{% endif %}
         {% if t.notes %}<br><small class="note">📝 {{ t.notes }}</small>{% endif %}
+        {% if t.transfer_id %}<br><span class="xfer" title="Linked transfer: the other side is in {{ t.transfer_account }}">⇄ {{ 'to' if t.amount_cents < 0 else 'from' }} {{ t.transfer_account }}</span>{% endif %}
         {% if is_excl %}<br><span class="excltag" title="Not counted in reports or budgets{{ '' if t.excluded else ' (its category is excluded)' }}">⊘ excluded{{ '' if t.excluded else ' via category' }}</span>{% endif %}</td>
     <td class="small">{{ t.account_name }}</td>
     <td>
@@ -123,6 +130,7 @@
           <label class="check"><input type="checkbox" name="excluded" {{ 'checked' if t.excluded }}> Leave out of reports &amp; budgets</label>
           <button class="btn">Save</button>
         </form>
+        {% if t.transfer_id %}<form method="post" action="/transactions/{{ t.id }}/unlink"><button class="linkbtn small">⇄ unlink transfer</button></form>{% endif %}
       </details>
     </td>
   </tr>

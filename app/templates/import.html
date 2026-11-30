@@ -10,10 +10,10 @@
     <label>Into account
       <select name="account_id" required>{% for a in accounts %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select>
     </label>
-    <label>File (.ofx, .qfx or .csv) <input type="file" name="file" accept=".ofx,.qfx,.qbo,.csv,.txt" required></label>
+    <label>File (.ofx, .qfx, .qif or .csv) <input type="file" name="file" accept=".ofx,.qfx,.qbo,.qif,.csv,.txt" required></label>
     <button class="btn primary">Import</button>
   </form>
-  <p class="muted small">Tip: if your bank offers <b>OFX / QFX / "Quicken" / "Web Connect"</b> downloads, use those — they're standardised and de-duplicate exactly.
+  <p class="muted small">Tip: if your bank offers <b>OFX / QFX / "Quicken" / "Web Connect"</b> downloads, use those — they're standardised and de-duplicate exactly. <b>QIF</b> files (older Quicken format) work too.
     For CSV, you'll map the columns once per bank and the app remembers the layout.
     Re-importing an overlapping date range is safe: duplicates are skipped.</p>
 </section>

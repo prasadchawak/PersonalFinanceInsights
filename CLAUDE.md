@@ -38,12 +38,17 @@ Windows uses `.venv\Scripts\python`. Never point the app at the user's real `dat
 | A page or route | `app/main.py` (all routes) + `app/templates/<page>.html` |
 | Navigation | `app/templates/base.html` |
 | Schema, views, migrations, **default categories** | `app/db.py` (`SCHEMA`, `ADDED_COLUMNS`, `LINES_VIEW`, `_migrate`, `DEFAULT_CATEGORIES`) |
-| Import parsing | `app/importers/ofx.py`, `app/importers/csv_import.py`, `app/normalize.py`; storing: `app/services.py` |
+| Import parsing | `app/importers/ofx.py`, `app/importers/qif.py`, `app/importers/csv_import.py`, `app/normalize.py`; storing: `app/services.py` |
 | Rules | `app/rules.py` |
 | Categories tree | `app/categories.py` |
 | Budgets / reports / charts | `app/budgets.py`, `app/reports.py`, `app/charts.py` |
 | Organisations | `app/orgs.py` and the middleware in `app/main.py` |
 | Rewards engine | `app/rewards.py` |
+| Schedules (recurring bills) | `app/schedules.py` + `schedules.html` |
+| Linked transfers | `app/transfers.py` + `transfers.html` (auto-link is called from `services.store`) |
+| Undo / redo | `app/history.py` |
+| Custom reports | `reports.custom` + `custom_report.html` |
+| Script API | `app/api.py` (read-only `Book`) |
 | **Card catalog** | `tools/build_card_catalog.py` → generates `app/data/card_catalog.json` (never edit the JSON) |
 | Styles | `app/static/style.css` (light + dark) |
 | Tests | `tests/` (fixture `client` in `tests/test_core.py`) |
@@ -58,6 +63,10 @@ Windows uses `.venv\Scripts\python`. Never point the app at the user's real `dat
 - Reward rules with both categories and merchants need both to match; use two rules with the same cap `group` for "either". Rotating quarters use `group="rotating"`.
 - Routes with ids use `{x:int}` converters; POST handlers redirect with 303; empty optional numbers go through `_int()`.
 - New columns go in `ADDED_COLUMNS` with a default, not in the `CREATE TABLE`.
+- **Edits to transactions must be undoable:** `history.record(c, label, ids)` before, `history.forget_unchanged(c, hid)` after. New editable transaction fields go in `history.FIELDS`.
+- Schedules and transfers never create transactions. Schedule statuses are computed on demand (like rewards); a linked transfer is `transfer_id` set on both rows.
+- Budget rollover starts at `categories.rollover_from`; totals count a carry only where no ancestor's budget covers it.
+- In templates, format dates with the `day`/`dayy` filters (`%-d` breaks on Windows).
 
 ## How to finish a change
 

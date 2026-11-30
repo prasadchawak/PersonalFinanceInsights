@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_macros.html" import cat_options, legend %}
+{% block title %}Custom report{% endblock %}
+{% block content %}
+{% macro v(x) -%}{{ '{:,}'.format(x) if is_count else x|money }}{%- endmacro %}
+<h1>Reports</h1>
+<nav class="tabs">
+  {% for key, label in reports_tabs %}<a href="/reports?report={{ key }}">{{ label }}</a>{% endfor %}
+  <a href="/reports/custom" class="on">＋ Build your own</a>
+</nav>
+{% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
+
+<form method="get" class="filters">
+  <label>Show <select name="measure" class="autosubmit">{% for k, l in measures %}<option value="{{ k }}" {{ 'selected' if params.measure == k }}>{{ l }}</option>{% endfor %}</select></label>
+  <label>by <select name="group" class="autosubmit">{% for k, l in groups %}<option value="{{ k }}" {{ 'selected' if params.group == k }}>{{ l }}</option>{% endfor %}</select></label>
+  {% if params.group not in ('month',) %}
+  <label class="check" title="One line per group, month by month"><input type="checkbox" name="by_month" value="1" class="autosubmit" {{ 'checked' if params.by_month }}> month by month</label>
+  {% endif %}
+  <select name="period" class="autosubmit period">{% for k, l in periods %}<option value="{{ k }}" {{ 'selected' if params.period == k }}>{{ l }}</option>{% endfor %}</select>
+  <span class="custom-range {{ 'hidden' if params.period != 'custom' }}"><input type="date" name="start" value="{{ start }}"> to <input type="date" name="end" value="{{ end }}"></span>
+  <select name="account" class="autosubmit"><option value="">All accounts</option>
+    {% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if params.account == a.id }}>{{ a.name }}</option>{% endfor %}</select>
+  <select name="category" class="autosubmit" title="Only this category and everything under it"><option value="">All categories</option>{{ cat_options(cat_list, params.category or None) }}</select>
+  {% if not params.by_month and params.group not in ('month', 'weekday') and params.measure in ('spending', 'income') %}
+  <span class="seg">
+    <label class="{{ 'on' if params.view == 'bar' }}"><input type="radio" name="view" value="bar" class="autosubmit" {{ 'checked' if params.view == 'bar' }}> Bar</label>
+    <label class="{{ 'on' if params.view == 'pie' }}"><input type="radio" name="view" value="pie" class="autosubmit" {{ 'checked' if params.view == 'pie' }}> Pie</label>
+  </span>{% else %}<input type="hidden" name="view" value="{{ params.view }}">{% endif %}
+  <noscript><button class="btn">Show</button></noscript>
+</form>
+
+<section class="card">
+  <div class="row between"><h2>{{ dict(measures)[params.measure] }} by {{ dict(groups)[params.group]|lower }}{{ ', month by month' if data.months }}</h2>
+    <span class="muted small">{{ start }} to {{ end }} · total {{ v(data.total) }}</span></div>
+  {% if rows %}
+    {% if legend_items %}{{ legend(legend_items) }}{% elif data.months %}
+      <ul class="legend">{% for r in rows if not r.other %}{% if loop.index <= 7 %}<li><span class="swatch s{{ loop.index }}"></span>{{ r.label }}</li>{% endif %}{% endfor %}</ul>{% endif %}
+    {{ chart }}
+  {% else %}<p class="muted">Nothing matches these choices.</p>{% endif %}
+</section>
+
+{% if rows %}
+<section class="card flush scrollx">
+  <table>
+    <thead><tr><th>{{ dict(groups)[params.group] }}</th>
+      {% for m in data.months %}<th class="num">{{ month_label(m) }}</th>{% endfor %}<th class="num">Total</th></tr></thead>
+    {% for r in rows %}
+    <tr><td>{{ r.label }}</td>
+      {% for m in data.months %}<td class="num">{{ v(r.months.get(m, 0)) if r.months.get(m) else '' }}</td>{% endfor %}
+      <td class="num {{ 'neg' if r.value < 0 }}"><b>{{ v(r.value) }}</b></td></tr>
+    {% endfor %}
+    <tr class="total"><td><b>Total</b></td>{% for m in data.months %}<td class="num"><b>{{ v(month_totals[m]) }}</b></td>{% endfor %}
+      <td class="num"><b>{{ v(data.total) }}</b></td></tr>
+  </table>
+</section>
+{% endif %}
+
+<div class="grid2">
+<section class="card">
+  <h2>Save this report</h2>
+  <form method="post" action="/reports/custom/save" class="row">
+    {% for k, val in params.items() %}<input type="hidden" name="{{ k }}" value="{{ val }}">{% endfor %}
+    <input name="name" placeholder="e.g. Dining by month" required size="26">
+    <button class="btn primary">Save</button>
+  </form>
+  <p class="muted small">Saved reports keep these choices, including the period (“Last 6 months” stays the last 6 months).</p>
+</section>
+<section class="card">
+  <h2>Saved reports</h2>
+  {% if saved %}<table>{% for s in saved %}<tr><td><a href="/reports/saved/{{ s.id }}">{{ s.name }}</a></td>
+    <td><form method="post" action="/reports/saved/{{ s.id }}/delete" class="confirm" data-confirm="Delete the saved report “{{ s.name }}”?"><button class="linkbtn small neg">delete</button></form></td></tr>{% endfor %}</table>
+  {% else %}<p class="muted">None yet.</p>{% endif %}
+</section>
+</div>
+{% endblock %}

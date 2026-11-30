@@ -84,10 +84,12 @@ def donut(items: list[dict], size: int = 280) -> Markup:
     return Markup("".join(parts))
 
 
-def hbars(items: list[dict], width: int = 1060, row: int = 30, label_w: int = 230, single_class: str | None = "s1") -> Markup:
+def hbars(items: list[dict], width: int = 1060, row: int = 30, label_w: int = 230, single_class: str | None = "s1",
+          fmt=None) -> Markup:
     """Horizontal bars, one per item, sorted by caller. Single-series by default (one colour, the title names it)."""
     if not items:
         return Markup("")
+    fmt = fmt or money
     vmax = max(i["value"] for i in items) or 1
     val_w = 90
     bar_w = width - label_w - val_w - 16
@@ -99,19 +101,20 @@ def hbars(items: list[dict], width: int = 1060, row: int = 30, label_w: int = 23
         cls = single_class or it.get("cls", "s1")
         label = escape(it["label"])
         short = label if len(label) <= 28 else label[:27] + "…"
-        out.append(f'<g class="hit"><title>{label}: {money(it["value"])}</title>'
+        out.append(f'<g class="hit"><title>{label}: {fmt(it["value"])}</title>'
                    f'<rect class="hitbox" x="0" y="{y - 2}" width="{width}" height="{row}"/>'
                    f'<text class="lbl" x="{label_w - 8}" y="{y + row / 2 + 2}" text-anchor="end">{short}</text>'
                    f'<rect class="{cls} bar" x="{label_w}" y="{y + 5}" width="{w:.1f}" height="{row - 12}" rx="4"/>'
-                   f'<text class="val" x="{label_w + w + 6:.1f}" y="{y + row / 2 + 2}">{money(it["value"])}</text></g>')
+                   f'<text class="val" x="{label_w + w + 6:.1f}" y="{y + row / 2 + 2}">{fmt(it["value"])}</text></g>')
     out.append("</svg>")
     return Markup("".join(out))
 
 
-def columns(labels: list[str], series: list[dict], width: int = 760, height: int = 300) -> Markup:
+def columns(labels: list[str], series: list[dict], width: int = 760, height: int = 300, fmt=None, tick_fmt=None) -> Markup:
     """Grouped vertical bars. series: [{name, cls, values:[cents]}]. Values may be negative."""
     if not labels:
         return Markup("")
+    fmt, tick_fmt = fmt or money, tick_fmt or money_short
     left, right, top, bottom = 64, 12, 12, 34
     pw, ph = width - left - right, height - top - bottom
     vals = [v for s in series for v in s["values"]] + [0]
@@ -122,7 +125,7 @@ def columns(labels: list[str], series: list[dict], width: int = 760, height: int
     for t in ticks:
         ty = y(t * 100)
         out.append(f'<line class="{"axis0" if t == 0 else "grid"}" x1="{left}" x2="{width - right}" y1="{ty:.1f}" y2="{ty:.1f}"/>'
-                   f'<text class="tick" x="{left - 6}" y="{ty + 4:.1f}" text-anchor="end">{money_short(int(t * 100))}</text>')
+                   f'<text class="tick" x="{left - 6}" y="{ty + 4:.1f}" text-anchor="end">{tick_fmt(int(t * 100))}</text>')
     group = pw / len(labels)
     gap = 2
     bw = min(28, (group * 0.72 - gap * (len(series) - 1)) / len(series))
@@ -135,17 +138,18 @@ def columns(labels: list[str], series: list[dict], width: int = 760, height: int
             y0, y1 = y(0), y(v)
             top_y, hgt = min(y0, y1), max(1.5, abs(y1 - y0))
             out.append(f'<rect class="{s["cls"]} bar" x="{x:.1f}" y="{top_y:.1f}" width="{bw:.1f}" height="{hgt:.1f}" rx="3">'
-                       f'<title>{escape(lab)} · {escape(s["name"])}: {money(v)}</title></rect>')
+                       f'<title>{escape(lab)} · {escape(s["name"])}: {fmt(v)}</title></rect>')
         if i % every == 0:
             out.append(f'<text class="tick" x="{left + i * group + group / 2:.1f}" y="{height - 12}" text-anchor="middle">{escape(lab)}</text>')
     out.append("</svg>")
     return Markup("".join(out))
 
 
-def lines(labels: list[str], series: list[dict], width: int = 760, height: int = 300) -> Markup:
+def lines(labels: list[str], series: list[dict], width: int = 760, height: int = 300, fmt=None, tick_fmt=None) -> Markup:
     """Line chart. series: [{name, cls, values:[cents]}]."""
     if not labels:
         return Markup("")
+    fmt, tick_fmt = fmt or money, tick_fmt or money_short
     left, right, top, bottom = 64, 16, 12, 34
     pw, ph = width - left - right, height - top - bottom
     vals = [v for s in series for v in s["values"]] + [0]
@@ -157,7 +161,7 @@ def lines(labels: list[str], series: list[dict], width: int = 760, height: int =
     for t in ticks:
         ty = y(t * 100)
         out.append(f'<line class="{"axis0" if t == 0 else "grid"}" x1="{left}" x2="{width - right}" y1="{ty:.1f}" y2="{ty:.1f}"/>'
-                   f'<text class="tick" x="{left - 6}" y="{ty + 4:.1f}" text-anchor="end">{money_short(int(t * 100))}</text>')
+                   f'<text class="tick" x="{left - 6}" y="{ty + 4:.1f}" text-anchor="end">{tick_fmt(int(t * 100))}</text>')
     every = max(1, math.ceil(len(labels) / 12))
     for i, lab in enumerate(labels):
         if i % every == 0:
@@ -167,7 +171,7 @@ def lines(labels: list[str], series: list[dict], width: int = 760, height: int =
         out.append(f'<polyline class="{s["cls"]} line" points="{pts}"/>')
         for i, v in enumerate(s["values"]):
             out.append(f'<circle class="{s["cls"]} dot" cx="{x(i):.1f}" cy="{y(v):.1f}" r="4">'
-                       f'<title>{escape(labels[i])} · {escape(s["name"])}: {money(v)}</title></circle>')
+                       f'<title>{escape(labels[i])} · {escape(s["name"])}: {fmt(v)}</title></circle>')
     out.append("</svg>")
     return Markup("".join(out))
 

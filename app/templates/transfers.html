@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Transfers{% endblock %}
+{% block content %}
+{% macro txcell(t) -%}
+<b>{{ t.account_name }}</b> <small class="muted">{{ t.posted_date }}</small><br>
+<span title="{{ t.payee_raw }}">{{ t.payee }}</span>{% if t.cat_name %} <small class="muted">· {{ t.cat_name }}</small>{% endif %}
+{%- endmacro %}
+
+<h1>Transfers between your accounts</h1>
+{% if error %}<p class="error notice-err">{{ error }}</p>{% endif %}
+{% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
+<p class="muted">Paying a card from checking, or moving money to savings, shows up twice: once leaving one account and once arriving
+  in the other. Linking the two sides records that they're the same money, gives both a transfer category (so they're never counted as
+  spending or income), and lets you spot payments that left one account but never arrived in the other.</p>
+
+<div class="tiles">
+  <div class="tile"><span>Linked pairs</span><b>{{ n_linked }}</b></div>
+  <div class="tile"><span>Possible pairs to check</span><b>{{ n_cands }}</b></div>
+  <div class="tile"><span>Transfers with no other side</span><b class="{{ 'neg' if unpaired }}">{{ unpaired|length }}</b></div>
+  <div class="tile"><span>Marked “other side not tracked”</span><b>{{ n_external }}</b></div>
+</div>
+
+<section class="card">
+  <div class="row between"><h2>Possible transfers</h2>
+    {% if auto %}<form method="post" action="/transfers/link-all" class="confirm" data-confirm="Link {{ auto|length }} clear match(es)? You can undo this from Transactions.">
+      <button class="btn primary">Link all {{ auto|length }} clear matches</button></form>{% endif %}</div>
+  {% if cands %}
+  <p class="muted small">Opposite amounts in two different accounts, at most {{ window }} days apart. <b>Clear match</b> = neither side
+    could pair with anything else. Clear matches that look like transfers are linked automatically when you import.</p>
+  <table>
+    <thead><tr><th>Money out</th><th>Money in</th><th class="num">Amount</th><th></th></tr></thead>
+    {% for p in cands %}
+    <tr><td>{{ txcell(p.out) }}</td><td>{{ txcell(p['in']) }}</td>
+      <td class="num">{{ (-p.out.amount_cents)|money }}{% if p.gap %}<br><small class="muted">{{ p.gap }} day{{ 's' if p.gap != 1 }} apart</small>{% endif %}</td>
+      <td class="nowrap">{% if p.unique %}<span class="badge ok">clear match</span>{% else %}<span class="badge" title="One of these could also pair with another transaction">one of several</span>{% endif %}
+        <form method="post" action="/transfers/link"><input type="hidden" name="out_id" value="{{ p.out.id }}"><input type="hidden" name="in_id" value="{{ p['in'].id }}">
+          <button class="btn small">⇄ Link</button></form></td></tr>
+    {% endfor %}
+  </table>
+  {% if n_cands > cands|length %}<p class="muted small">Showing the first {{ cands|length }} of {{ n_cands }}.</p>{% endif %}
+  {% else %}<p class="muted">No unlinked pairs found.</p>{% endif %}
+</section>
+
+{% if unpaired %}
+<section class="card">
+  <h2>Transfers with no other side</h2>
+  <p class="muted small">These are in a transfer category but nothing matching was found in your other accounts. Either the other side
+    hasn't been imported yet, it's in an account you don't track here (mark it so it stops showing), or the money didn't arrive.</p>
+  <table>
+    <thead><tr><th>Date</th><th>Account</th><th>Description</th><th>Category</th><th class="num">Amount</th><th></th></tr></thead>
+    {% for t in unpaired %}
+    <tr><td>{{ t.posted_date }}</td><td>{{ t.account_name }}</td><td title="{{ t.payee_raw }}">{{ t.payee }}</td><td class="muted">{{ t.cat_name }}</td>
+      <td class="num {{ 'pos' if t.amount_cents > 0 }}">{{ t.amount_cents|money }}</td>
+      <td><form method="post" action="/transactions/{{ t.id }}/external"><button class="linkbtn small">other side not tracked</button></form></td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+
+{% if linked %}
+<section class="card">
+  <h2>Recently linked</h2>
+  <table>
+    <thead><tr><th>From</th><th>To</th><th class="num">Amount</th><th></th></tr></thead>
+    {% for p in linked %}
+    <tr><td>{{ txcell(p.out) }}</td><td>{{ txcell(p['in']) }}</td><td class="num">{{ (-p.out.amount_cents)|money }}</td>
+      <td><form method="post" action="/transactions/{{ p.out.id }}/unlink"><button class="linkbtn small">unlink</button></form></td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+{% endblock %}

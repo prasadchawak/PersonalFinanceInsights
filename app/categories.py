@@ -18,6 +18,7 @@ class Cat:
     ancestors: list[int] = field(default_factory=list)  # root first, excluding self
     excluded: bool = False            # marked "leave out of reports & budgets" itself
     excluded_by: str | None = None    # name of the parent it inherits exclusion from, if any
+    rollover_from: str | None = None  # budget rollover on since this month (yyyy-mm)
 
     @property
     def root_id(self) -> int:
@@ -27,7 +28,8 @@ class Cat:
 class Tree:
     def __init__(self, rows):
         self.by_id: dict[int, Cat] = {r["id"]: Cat(r["id"], r["name"], r["kind"], r["parent_id"],
-                                                   excluded=bool(r["excluded"]) if "excluded" in r.keys() else False)
+                                                   excluded=bool(r["excluded"]) if "excluded" in r.keys() else False,
+                                                   rollover_from=r["rollover_from"] if "rollover_from" in r.keys() else None)
                                        for r in rows}
         self.roots: list[Cat] = []
         for c in self.by_id.values():
@@ -83,7 +85,7 @@ class Tree:
 
 
 def load(conn: sqlite3.Connection) -> Tree:
-    return Tree(conn.execute("SELECT id, name, kind, parent_id, excluded FROM categories").fetchall())
+    return Tree(conn.execute("SELECT * FROM categories").fetchall())  # * : older databases may lack newer columns
 
 
 class CategoryError(ValueError):

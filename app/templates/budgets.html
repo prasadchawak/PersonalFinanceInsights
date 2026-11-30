@@ -13,10 +13,10 @@
 {% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
 
 <div class="tiles">
-  <div class="tile"><span>Budgeted</span><b>{{ ov.total_budget|money }}</b></div>
+  <div class="tile"><span>Budgeted</span><b>{{ ov.total_budget|money }}</b>{% if ov.total_carry %}<small class="muted">{{ '+' if ov.total_carry > 0 }}{{ ov.total_carry|money }} carried in</small>{% endif %}</div>
   <div class="tile"><span>{{ 'Spent' if kind == 'expense' else 'Received' }} in budgeted categories</span><b>{{ ov.total_spent_budgeted|money }}</b></div>
   <div class="tile"><span>{{ 'Left to spend' if kind == 'expense' else 'Still to come' }}</span>
-    {% set left = ov.total_budget - ov.total_spent_budgeted %}
+    {% set left = ov.total_budget + ov.total_carry - ov.total_spent_budgeted %}
     <b class="{{ 'neg' if left < 0 and kind == 'expense' }}">{{ left|money }}{% if left < 0 and kind == 'expense' %} over{% endif %}</b></div>
   <div class="tile"><span>All {{ 'spending' if kind == 'expense' else 'income' }} this month</span><b>{{ ov.total_spent|money }}</b>
     {% if ov.uncategorised %}<small class="muted">+ {{ ov.uncategorised|money }} <a href="/transactions?category=none&month={{ month }}">uncategorised</a></small>{% endif %}</div>
@@ -38,19 +38,23 @@
 <form method="post" action="/budgets" class="card flush">
   <input type="hidden" name="month" value="{{ month }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="show" value="{{ show }}">
   <table class="budgets">
-    <thead><tr><th>Category</th><th>Budget</th><th class="num">{{ 'Spent' if kind == 'expense' else 'Received' }}</th><th>Progress</th><th class="num">{{ 'Left' if kind == 'expense' else 'To go' }}</th></tr></thead>
+    <thead><tr><th>Category</th><th>Budget</th>{% if kind == 'expense' %}<th title="Roll over: carry what's left (or overspent) into next month">↻ Roll over</th><th class="num">Carried in</th>{% endif %}<th class="num">{{ 'Spent' if kind == 'expense' else 'Received' }}</th><th>Progress</th><th class="num">{{ 'Left' if kind == 'expense' else 'To go' }}</th></tr></thead>
     {% for r in rows %}{% set c = r.cat %}
     <tr class="d{{ c.depth }} {{ 'over' if r.over and kind == 'expense' }}">
       <td class="catname"><a href="/transactions?category={{ c.id }}&month={{ month }}">{{ c.name }}</a></td>
       <td><input name="b_{{ c.id }}" value="{{ '%.2f'|format(r.budget / 100) if r.budget is not none }}" size="9" inputmode="decimal" placeholder="—">
           {% if r.source == 'month' %}<small class="muted" title="Set for this month only{% if r.default is not none %}; usual: {{ r.default|money }}{% endif %}">this month</small>{% endif %}</td>
+      {% if kind == 'expense' %}<td><input type="hidden" name="ro_shown_{{ c.id }}" value="1">
+          <label class="check" title="Carry this category's leftover or overspending into the next month"><input type="checkbox" name="ro_{{ c.id }}" value="1" {{ 'checked' if r.cat.rollover_from }}></label>
+          {% if r.cat.rollover_from and r.cat.rollover_from > month %}<small class="muted">from {{ r.cat.rollover_from }}</small>{% endif %}</td>
+      <td class="num">{% if r.carry is not none %}<span class="{{ 'neg' if r.carry < 0 }}">{{ r.carry|money }}</span>{% endif %}</td>{% endif %}
       <td class="num">{{ r.spent|money }}</td>
       <td>{% if r.bar %}{{ r.bar }} <small class="muted">{{ '%.0f'|format(100 * r.pct) }}%</small>{% endif %}</td>
-      <td class="num">{% if r.budget is not none %}{% set left = r.budget - r.spent %}
+      <td class="num">{% if r.left is not none %}{% set left = r.left %}
           {% if left < 0 and kind == 'expense' %}<span class="neg">⚠ {{ (-left)|money }} over</span>{% else %}{{ left|money }}{% endif %}{% endif %}</td>
     </tr>
     {% else %}
-    <tr><td colspan="5" class="muted">No budgets or activity yet. Switch to “All categories” to start adding budgets.</td></tr>
+    <tr><td colspan="7" class="muted">No budgets or activity yet. Switch to “All categories” to start adding budgets.</td></tr>
     {% endfor %}
   </table>
   <div class="row pad">
@@ -59,6 +63,7 @@
     <button class="btn primary">Save budgets</button>
   </div>
   <p class="muted small pad">A parent's spending includes all its subcategories. Totals count a parent's budget once even if its subcategories have budgets too.
-    To skip a category for one month, enter 0 and choose “Only for {{ label }}”. Clear a box to remove that budget.</p>
+    To skip a category for one month, enter 0 and choose “Only for {{ label }}”. Clear a box to remove that budget.
+    {% if kind == 'expense' %}<br>↻ <b>Roll over</b>: what's left of a category's budget carries into the next month, and overspending is taken from it; <i>Left</i> then counts the carried amount too. It starts from the month you turn it on.{% endif %}</p>
 </form>
 {% endblock %}

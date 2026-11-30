@@ -2,6 +2,19 @@
 
 Each release is a branch, `release/v<N>`, created from `main`. Before upgrading, run a backup ([how](docs/install.md#backups-and-restore)); databases from earlier versions are upgraded automatically on first start.
 
+## Unreleased (branch `feature/planning`)
+
+- **Schedules** (new page): recurring bills and income (weekly, every 2 weeks, twice a month, monthly, every 3 months, yearly) with an amount tolerance and optional payee text. Each due date is matched to an imported transaction: paid, due, missed, skipped or upcoming. Cash-flow forecast per account, schedules suggested from your history, and bills on the Overview.
+- **Linked transfers** (new page): the two sides of a card payment or a move between accounts are paired (opposite amounts, different accounts, up to 5 days apart). Clear matches that look like transfers are linked on import; others are suggested. Transfers with no other side are listed, and can be marked "other side not tracked". Linked transactions show ⇄ on Transactions.
+- **Budget rollover** per category: what's left (or overspent) carries into the next month, starting from the month you turn it on.
+- **QIF import** (bank, card and cash sections).
+- **Custom report builder**: any measure (spending, income, net, count) by category level, merchant, account, month or weekday, optionally month by month; save reports.
+- **Undo and redo** for category changes, bulk edits, splits, renames, notes, excluding, re-running rules and transfer links.
+- **Local Python API** (`app/api.py`): read your data from your own scripts, read-only.
+- Demo data now has realistic bill dates, schedules, rollover and a saved report.
+- Database: new tables `schedules`, `schedule_skips`, `saved_reports`, `history`; new columns `transactions.transfer_id`, `transactions.transfer_external`, `categories.rollover_from`. Added automatically.
+- **After upgrading:** transactions imported earlier aren't linked automatically (that happens on import). Open **Transactions → ⇄ Transfers** and use **Link all clear matches**, and check **Schedules → Suggested from your history**.
+
 ## v2.0.0 (2026-11-30): credit card rewards
 
 - **Credit card rewards** for credit accounts: pick a card from a built-in catalog of 34 popular cards plus 3 generic templates (37 profiles, public terms only), with bonus categories, merchants, spending caps (shared caps too), rotating quarters, activation and points value.

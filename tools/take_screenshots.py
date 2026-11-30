@@ -64,6 +64,12 @@ def main():
         go(f"/accounts/{rotating_card}/rewards"); pg.locator("details.rowedit summary").first.click(); pg.wait_for_timeout(150)
         shot("card-rotating-rule.png")
         go(f"/transactions?account={main_card}&q=FRESHMART"); shot("transactions-rewards.png", clip_h=700)
+        go("/schedules"); shot("schedules.png", full=True)
+        go("/transfers"); shot("transfers.png", clip_h=900)
+        go("/reports/custom?measure=spending&group=merchant&by_month=1&period=6m&category=" + str(food))
+        shot("report-custom.png", full=True)
+        ccp = one("SELECT id FROM categories WHERE name = 'Credit Card Payment'")
+        go(f"/transactions?category={ccp}"); shot("transactions-transfers.png", clip_h=640)
         b.close()
     for f in OUT.glob("*.png"):
         Image.open(f).convert("RGB").quantize(colors=256, method=Image.Quantize.MEDIANCUT,
