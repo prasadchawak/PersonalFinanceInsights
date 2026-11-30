@@ -21,6 +21,7 @@ How this is enforced: [Architecture → Security model](docs/architecture.md#sec
 - **Report** spending and income by category (pie or bar, any level), income vs expenses, trends, merchants and net worth.
 - **Leave out** transactions or whole categories that would be counted twice, while keeping balances correct.
 - **Organisations:** separate books (another person, a rental, a business), each in its own database file.
+- **Credit card rewards:** estimated rewards per purchase from 37 built-in card profiles, which card to use for what, and what you're missing, all offline.
 
 ## Quick start
 
@@ -40,14 +41,14 @@ The first start takes about a minute to set up, then the app opens at http://127
 | Installing, settings, backups, upgrading | [docs/install.md](docs/install.md) |
 | A tour of every page, with screenshots | [docs/user-guide.md](docs/user-guide.md) |
 | Every feature in detail | [docs/reference.md](docs/reference.md) |
-| Changing default categories | [docs/customizing.md](docs/customizing.md) |
+| Credit card rewards | [docs/rewards.md](docs/rewards.md) |
+| Changing default categories or the card catalog | [docs/customizing.md](docs/customizing.md) |
 | How it's built (diagrams, data model, security) | [docs/architecture.md](docs/architecture.md) |
 | Developing: setup, tests, conventions, recipes | [docs/development.md](docs/development.md) |
 | AI assistants working on this repository | [CLAUDE.md](CLAUDE.md) |
 
 ## Roadmap
 
-- **In progress:** credit card rewards tracking (on the `feature/card-rewards` branch).
 - **Next:** PDF export of reports; mortgage extra-payment scenarios.
 - **Self-hosted version:** Docker image, passkey sign-in, encrypted backups, running on a home server so you can use it from your phone.
 

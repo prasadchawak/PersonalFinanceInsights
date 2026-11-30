@@ -64,6 +64,7 @@ Always pass `--host 127.0.0.1`. Templates and static files are read from disk, s
 | `tests/test_phase1c.py` | Splits and unsplit, budgets and roll-up, merchants, subcategory reports, account rename, editing and re-applying rules |
 | `tests/test_phase1d.py` | Account delete, sorting, multi-condition (AND) rules, amount conditions and filters, rule priority and *taken by earlier rule*, re-apply options |
 | `tests/test_phase1e.py` | Organisations (isolation, switching, rename/remove), backups, excluding from reports and budgets, upgrading old databases |
+| `tests/test_rewards.py` | Catalog consistency, caps, shared caps, refunds, rotating categories, network acceptance, best card, alerts |
 
 ## Project layout
 
@@ -83,12 +84,16 @@ PersonalFinanceInsights/
 │   ├── budgets.py           monthly budgets
 │   ├── reports.py           report queries
 │   ├── charts.py            SVG charts
+│   ├── rewards.py           credit card rewards engine
+│   ├── data/card_catalog.json   GENERATED: do not edit by hand
 │   ├── backup.py            python -m app.backup
 │   ├── templates/           Jinja2 pages (base.html = layout + nav)
 │   └── static/              style.css, app.js
 ├── tests/                   pytest suite + samples/ (made-up files)
 ├── tools/
 │   ├── make_demo.py         build a demo data folder
+│   ├── build_card_catalog.py    source of the card catalog
+│   └── take_screenshots.py  regenerate docs/screenshots
 ├── docs/                    these documents + screenshots/
 ├── run.bat / run.sh         start the app (creates .venv on first run)
 ├── backup.bat / backup.sh   back up every organisation
@@ -108,7 +113,7 @@ PersonalFinanceInsights/
 - **Dates** are ISO strings `yyyy-mm-dd` (months `yyyy-mm`), which sort and compare correctly as text.
 
 **Code**
-- Domain logic lives in a domain module (`rules.py`, `budgets.py`…) taking `conn` as its first argument; `main.py` only parses the request, calls it, and renders or redirects. Raise a module's own error (`RuleError`, `CategoryError`, `OrgError`) for user mistakes; the route turns it into a message.
+- Domain logic lives in a domain module (`rules.py`, `budgets.py`…) taking `conn` as its first argument; `main.py` only parses the request, calls it, and renders or redirects. Raise a module's own error (`RuleError`, `CategoryError`, `OrgError`, `RewardsError`) for user mistakes; the route turns it into a message.
 - SQL uses `?` parameters. Only fixed, whitelisted fragments (sort columns, operators) are inserted with f-strings.
 - Reports and budgets read the **`report_lines`** view; category filters read **`tx_lines`**; balances read **`transactions`**. Don't re-implement split or exclusion logic in a query.
 - Routes with ids use converters (`/rules/{rule_id:int}`) so `/rules/apply` can't be captured as an id.
@@ -159,7 +164,7 @@ PersonalFinanceInsights/
 
 Write `app/importers/<format>.py` returning a list of `ParsedTxn` (see `app/importers/__init__.py`) with a stable `fingerprint` per transaction, detect it in the `upload` route before the CSV path, and pass the list to `services.store`, which does dedupe and rules for you. Add a made-up sample under `tests/samples/`.
 
-### Change the default categories
+### Change the default categories or the card catalog
 
 See [customizing.md](customizing.md).
 
@@ -182,9 +187,18 @@ Then:
 
 ## Demo data and screenshots
 
-`tools/make_demo.py <empty-folder>` builds a complete made-up data folder: accounts, about six months of transactions, rules, splits, budgets and a second organisation. It goes through the app's own routes, so it also checks that they work.
+`tools/make_demo.py <empty-folder>` builds a complete made-up data folder: accounts, about six months of transactions, rules, splits, budgets, a second organisation, and three demo credit cards with rewards set up. It goes through the app's own routes, so it also checks that they work.
 
-The screenshots in `docs/screenshots/` were taken from this demo data. Only ever show demo data in screenshots.
+Screenshots in `docs/screenshots/` are produced by `tools/take_screenshots.py` with Playwright (development only, not an app dependency):
+
+```sh
+.venv/bin/pip install playwright pillow && .venv/bin/playwright install chromium
+.venv/bin/python tools/make_demo.py /tmp/demo-data
+PFI_DATA_DIR=/tmp/demo-data PFI_NO_BROWSER=1 .venv/bin/python -m app &     # app on :8765
+PFI_DATA_DIR=/tmp/demo-data .venv/bin/python tools/take_screenshots.py
+```
+
+It writes every image at 1280 px wide and reduces it to 256 colours to keep the repository small. To add a screenshot, add a `shot("name")` call there and reference `screenshots/name.png` from the docs. Screenshots must only ever show demo data.
 
 ## Git workflow
 

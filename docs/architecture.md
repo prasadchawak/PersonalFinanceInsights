@@ -2,7 +2,7 @@
 
 How Personal Finance Insights is built, and why. Read this before changing anything structural. For day-to-day development (setup, tests, conventions, adding a page), see [development.md](development.md).
 
-**Contents:** [Goals](#goals-and-constraints) · [System overview](#system-overview) · [Modules](#modules) · [Request lifecycle](#request-lifecycle) · [Security model](#security-model) · [Storage and organisations](#storage-and-organisations) · [Data model](#data-model) · [Lines and report views](#lines-and-report-views) · [Import pipeline](#import-pipeline) · [Rules engine](#rules-engine) · [Categories](#categories) · [Budgets and reports](#budgets-and-reports) · [Charts](#charts) · [Schema changes](#schema-changes-and-migrations) · [Design decisions](#design-decisions)
+**Contents:** [Goals](#goals-and-constraints) · [System overview](#system-overview) · [Modules](#modules) · [Request lifecycle](#request-lifecycle) · [Security model](#security-model) · [Storage and organisations](#storage-and-organisations) · [Data model](#data-model) · [Lines and report views](#lines-and-report-views) · [Import pipeline](#import-pipeline) · [Rules engine](#rules-engine) · [Categories](#categories) · [Budgets and reports](#budgets-and-reports) · [Charts](#charts) · [Rewards engine](#rewards-engine) · [Schema changes](#schema-changes-and-migrations) · [Design decisions](#design-decisions)
 
 ## Goals and constraints
 
@@ -14,7 +14,7 @@ These are the rules the whole design follows. A change that breaks one of them i
 | 2 | **Nothing on the network can reach the app.** | Uvicorn binds to `127.0.0.1` only (`app/__main__.py`). |
 | 3 | **Other websites open in your browser can't reach it either.** | Host-header check (DNS rebinding) and Sec-Fetch-Site / Origin check (CSRF) in the middleware. |
 | 4 | **Pages load nothing from outside.** | `Content-Security-Policy: default-src 'self'`; charts are server-rendered SVG; no CDNs or web fonts. |
-| 5 | **Money is exact.** | Stored and computed as **integer cents**. |
+| 5 | **Money is exact.** | Stored and computed as **integer cents**. Floats appear only in reward estimates, which are estimates by nature. |
 | 6 | **Your data is plain files you control.** | One SQLite file per organisation in `data/`; backups are file copies. |
 | 7 | **Easy to run anywhere.** | Pure Python 3.10+, no build step, no Node, no database server. `run.bat` / `run.sh` do everything. |
 
@@ -28,7 +28,7 @@ flowchart LR
             U["Uvicorn<br/>bound to 127.0.0.1"]
             M["Security & org middleware<br/>app/main.py"]
             R["Routes<br/>app/main.py"]
-            D["Domain modules<br/>rules, categories, splits,<br/>budgets, reports, charts"]
+            D["Domain modules<br/>rules, categories, splits,<br/>budgets, reports, charts, rewards"]
             I["Importers<br/>ofx.py, csv_import.py"]
             T["Jinja2 templates<br/>+ static CSS/JS"]
         end
@@ -69,6 +69,8 @@ Everything is server-rendered HTML. The browser receives a complete page for eve
 | `app/budgets.py` | Default and per-month budgets, roll-up of spending into parents | `categories` |
 | `app/reports.py` | Period ranges and all report queries (category totals, cash flow, trends, net worth, merchants) | `categories` |
 | `app/charts.py` | Pure functions returning SVG markup: donut, horizontal bars, columns, lines, progress | — |
+| `app/rewards.py` | Card catalog, card programs and earn rules, earn calculation with caps, best card, missed rewards, alerts | `categories` |
+| `app/data/card_catalog.json` | Built-in public card terms, **generated** by `tools/build_card_catalog.py` | — |
 | `app/backup.py` | Consistent snapshot of every organisation database + the registry | `db`, `orgs` |
 | `app/templates/` | Jinja2 pages; `base.html` has the navigation and org switcher, `_macros.html` shared bits | — |
 | `app/static/` | `style.css` (light and dark), `app.js` | — |
@@ -153,6 +155,8 @@ erDiagram
     rules ||--|{ rule_conditions : "all must match"
     categories ||--o{ rules : "sets"
     accounts ||--o{ rules : "limits (optional)"
+    accounts ||--o| card_programs : "credit card setup"
+    card_programs ||--o{ earn_rules : "bonus rates"
 
     accounts {
         int id PK
@@ -222,6 +226,28 @@ erDiagram
         text header_fingerprint UK
         text mapping_json
     }
+    card_programs {
+        int account_id PK
+        text catalog_key
+        text network
+        text unit "cash points miles"
+        real cpp "cents per unit"
+        real base_rate
+        int annual_fee_cents
+    }
+    earn_rules {
+        int id PK
+        int account_id FK
+        real rate "units per dollar"
+        text category_ids
+        text merchants
+        int cap_cents
+        text cap_period "month quarter year"
+        text cap_group
+        text start_date
+        text end_date
+        int activated
+    }
 
 ```
 
@@ -239,6 +265,7 @@ flowchart LR
     L -->|"WHERE excluded = 0"| RL["report_lines"]
     RL --> REP["reports.py, budgets.py,<br/>services.month_summary"]
     L --> FIL["category filters on Transactions"]
+    L --> RW["rewards.py (excluded still earns)"]
     T --> BAL["balances and net worth<br/>(raw transactions, never excluded)"]
 ```
 
@@ -308,6 +335,42 @@ flowchart TD
 
 `app/charts.py` returns SVG strings (wrapped in `Markup`) that templates embed directly. No JavaScript and no chart library. At most 8 slices or bars per chart (7 named + "Other"), so colours are never reused. Colours come from CSS classes (`.s1`…`.s8`, `.s-other`) so dark mode is handled in `style.css`, and every mark has an SVG `<title>` for the hover tooltip. Every chart has a table under it with the same numbers.
 
+## Rewards engine
+
+All in `app/rewards.py`. No network: a card's terms come from the built-in catalog (copied into the organisation database when you choose a card, and editable there), and earnings are computed from your own transactions every time a page needs them. Nothing reward-related is stored per transaction.
+
+```mermaid
+flowchart TD
+    subgraph Setup
+        CAT["tools/build_card_catalog.py"] -->|"python tools/build_card_catalog.py"| JSON["app/data/card_catalog.json"]
+        JSON -->|"apply_profile(account, key):<br/>category names → this organisation's ids"| CP[("card_programs + earn_rules")]
+        UI["Card setup page"] -->|"edit settings and rules"| CP
+    end
+    subgraph Compute["compute(start, end)"]
+        LN["tx_lines from Jan 1 of the start year<br/>(so yearly caps fill correctly), in date order"]
+        LN --> SK{"Transfer, zero, or money in<br/>outside an expense category?"}
+        SK -- yes --> SKIP["Ignored"]
+        SK -- no --> EA["Actual: earn(card it was on, line, actual ledger)"]
+        EA -->|"if it's a purchase"| BC["Best card: earn() on every accepted card<br/>without committing, pick the highest,<br/>then commit on the best ledger"]
+    end
+    CP --> Compute
+    EA --> SUM["summarize: by card, by month,<br/>effective %, net of annual fee"]
+    BC --> MISS["missed rewards by category and merchant,<br/>⚑ flags on Transactions"]
+    CP --> REC["recommendations(today):<br/>top purchase groups × remaining caps"]
+    CP --> ALR["alerts: rotating quarter missing, not activated,<br/>cap nearly used, card unused 5 months, terms > 6 months old"]
+```
+
+**`earn(program, line, ledger)`** for one purchase:
+1. Find the card's rules that match (category or a descendant, merchant text, not an excluded merchant, within dates, activated) and pay more than the base rate, highest rate first.
+2. Each rule takes as much of the purchase as its remaining cap allows for the period (`Ledger` tracks spend per *card × cap group × period*; rules with no group get their own).
+3. Whatever is left earns the base rate.
+4. Value in cents = Σ (dollars × rate) × `cpp`.
+5. A refund (money in, in an expense category) earns the negative of the best matching rate; caps aren't refilled.
+
+**Network acceptance:** `ACCEPTANCE` lists merchants that only take some networks (Costco US: Visa only). A card whose network is `Other` is assumed to be accepted, because the app doesn't know.
+
+**Category matching:** the catalog refers to categories by **name** (`Dining`, `Groceries`, `Fuel`…). `apply_profile` resolves names against the organisation's tree, case-insensitively, preferring the shallowest match. Names it can't find are stored in `earn_rules.unmapped` and shown as *needs a category* until you pick one. That's why the catalog uses the [default category names](customizing.md#default-categories).
+
 ## Schema changes and migrations
 
 There is no migration framework. `db.init()` runs on every start, for every organisation, and must be **idempotent**:
@@ -331,4 +394,6 @@ Step-by-step instructions: [development.md → Changing the database](developmen
 | SVG charts drawn in Python | No JS library, works with the CSP, accessible titles | Simpler charts |
 | Rules are first-match, AND-only | Predictable: you can always see which rule won and why | "OR" needs two rules |
 | Import dedupe by fingerprint + UNIQUE constraint | Re-importing is always safe; no fuzzy matching surprises | A bank changing its description text creates new rows |
+| Rewards computed on the fly, not stored | Editing a card's rules or a category instantly updates every estimate | Slower on very large histories (fine for personal data) |
+| Public card catalog in the repo, user's cards only in their database | The repository reveals nothing about anyone's wallet | Terms must be updated by hand |
 | Loopback only, no login | Smallest attack surface for a single-user desktop app | Not reachable from a phone (the self-hosted version will add that, with sign-in) |

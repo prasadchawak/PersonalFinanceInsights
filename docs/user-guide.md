@@ -1,8 +1,8 @@
 # User guide
 
-A quick tour of every page. All screenshots use made-up demo data (see [Try it with demo data](#try-it-with-demo-data)). For every option in detail, see the [reference](reference.md).
+A quick tour of every page. All screenshots use made-up demo data (see [Try it with demo data](#try-it-with-demo-data)). For every option in detail, see the [reference](reference.md); for card rewards, see [Credit card rewards](rewards.md).
 
-**Contents:** [Getting started](#getting-started) · [Importing](#importing-statements) · [Transactions](#working-with-transactions) · [Splitting](#splitting-a-transaction) · [Rules](#rules) · [Categories](#categories) · [Budgets](#budgets) · [Reports](#reports) · [Leaving money out of reports](#leaving-money-out-of-reports) · [Organisations](#organisations) · [Troubleshooting](#troubleshooting)
+**Contents:** [Getting started](#getting-started) · [Importing](#importing-statements) · [Transactions](#working-with-transactions) · [Splitting](#splitting-a-transaction) · [Rules](#rules) · [Categories](#categories) · [Budgets](#budgets) · [Reports](#reports) · [Card rewards](rewards.md) · [Leaving money out of reports](#leaving-money-out-of-reports) · [Organisations](#organisations) · [Troubleshooting](#troubleshooting)
 
 ## Getting started
 
@@ -116,6 +116,7 @@ Use organisations to keep separate books, for example for another person, a rent
 | CSV amounts are backwards | Delete that layout under *Import → Saved CSV layouts*, re-import, and tick **Flip sign**. |
 | I imported the wrong file | *Import → history → Undo* removes everything that import added. |
 | Page says *Cross-site request blocked* | Open the app at `http://127.0.0.1:8765` (not another address or a bookmark to an old port). |
+| A card's rewards look wrong | Open the card from **Rewards → By card** and check its bonus rules: categories (anything shown as *needs a category* isn't mapped yet), the cap and period, dates, and whether the bonus is marked **activated**. Purchases need categories to match category bonuses. |
 | Port 8765 is already in use | Windows: `set PFI_PORT=8766` then `run.bat`. macOS/Linux: `PFI_PORT=8766 sh run.sh`. |
 | Starting fresh / moving computers | Stop the app and copy the whole `data` folder; it works across Windows, macOS and Linux. Run a backup (`backup.bat` or `sh backup.sh`) before any upgrade. |
 | `run.sh` says Python is missing or too old (macOS/Linux) | Install Python 3.11+ as described in [Run it](install.md), or point to a newer one: `PYTHON=python3.12 sh run.sh`. |
@@ -140,5 +141,5 @@ run.bat
 PFI_DATA_DIR=demo-data sh run.sh
 ```
 
-This builds a separate folder of made-up accounts and transactions, which are the ones in these screenshots. Your real `data` folder isn't touched. Delete `demo-data` when you're done.
+This builds a separate folder of made-up accounts and transactions, plus three demo credit cards with rewards set up, which are the ones in these screenshots. To regenerate the screenshots, see the [development guide](development.md#demo-data-and-screenshots). Your real `data` folder isn't touched. Delete `demo-data` when you're done.
 
