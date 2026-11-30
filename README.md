@@ -52,7 +52,6 @@ The first start takes about a minute to set up, then the app opens at http://127
 
 ## Roadmap
 
-- **In progress (this branch):** schedules, linked transfers, budget rollover, QIF import, custom reports, undo/redo, local Python API.
 - **Next:** sync between your own trusted devices, PDF export of reports, mortgage extra-payment scenarios.
 - **Self-hosted version:** Docker image, passkey sign-in, encrypted backups, running on a home server so you can use it from your phone.
 

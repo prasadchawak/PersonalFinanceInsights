@@ -2,7 +2,7 @@
 
 Each release is a branch, `release/v<N>`, created from `main`. Before upgrading, run a backup ([how](docs/install.md#backups-and-restore)); databases from earlier versions are upgraded automatically on first start.
 
-## Unreleased (branch `feature/planning`)
+## v3.0.0 (2026-11-30): planning: schedules, linked transfers, rollover
 
 - **Schedules** (new page): recurring bills and income (weekly, every 2 weeks, twice a month, monthly, every 3 months, yearly) with an amount tolerance and optional payee text. Each due date is matched to an imported transaction: paid, due, missed, skipped or upcoming. Cash-flow forecast per account, schedules suggested from your history, and bills on the Overview.
 - **Linked transfers** (new page): the two sides of a card payment or a move between accounts are paired (opposite amounts, different accounts, up to 5 days apart). Clear matches that look like transfers are linked on import; others are suggested. Transfers with no other side are listed, and can be marked "other side not tracked". Linked transactions show ⇄ on Transactions.
