@@ -2,7 +2,7 @@
 
 How Personal Finance Insights is built, and why. Read this before changing anything structural. For day-to-day development (setup, tests, conventions, adding a page), see [development.md](development.md).
 
-**Contents:** [Goals](#goals-and-constraints) · [System overview](#system-overview) · [Modules](#modules) · [Request lifecycle](#request-lifecycle) · [Security model](#security-model) · [Storage and organisations](#storage-and-organisations) · [Data model](#data-model) · [Lines and report views](#lines-and-report-views) · [Import pipeline](#import-pipeline) · [Rules engine](#rules-engine) · [Categories](#categories) · [Budgets and reports](#budgets-and-reports) · [Charts](#charts) · [Schedules](#schedules) · [Linked transfers](#linked-transfers) · [Undo and redo](#undo-and-redo) · [Local API](#local-python-api) · [Rewards engine](#rewards-engine) · [Schema changes](#schema-changes-and-migrations) · [Design decisions](#design-decisions)
+**Contents:** [Goals](#goals-and-constraints) · [System overview](#system-overview) · [Modules](#modules) · [Request lifecycle](#request-lifecycle) · [Security model](#security-model) · [Server mode](#server-mode) · [Storage and organisations](#storage-and-organisations) · [Data model](#data-model) · [Lines and report views](#lines-and-report-views) · [Import pipeline](#import-pipeline) · [Rules engine](#rules-engine) · [Categories](#categories) · [Budgets and reports](#budgets-and-reports) · [Charts](#charts) · [Schedules](#schedules) · [Linked transfers](#linked-transfers) · [Undo and redo](#undo-and-redo) · [Local API](#local-python-api) · [Rewards engine](#rewards-engine) · [Schema changes](#schema-changes-and-migrations) · [Design decisions](#design-decisions)
 
 ## Goals and constraints
 
@@ -11,7 +11,7 @@ These are the rules the whole design follows. A change that breaks one of them i
 | # | Constraint | How it's enforced |
 |---|---|---|
 | 1 | **Your data never leaves your computer.** No cloud, no telemetry, no AI, no outside services. | No HTTP client in the code; the only dependencies are FastAPI, Uvicorn, Jinja2 and python-multipart. |
-| 2 | **Nothing on the network can reach the app.** | Uvicorn binds to `127.0.0.1` only (`app/__main__.py`). |
+| 2 | **Nothing on the network can reach the app**, unless you choose server mode. | Local mode binds to `127.0.0.1` only. Server mode (`--host`) requires HTTPS, a password, and a private client address; see [Server mode](#server-mode). |
 | 3 | **Other websites open in your browser can't reach it either.** | Host-header check (DNS rebinding) and Sec-Fetch-Site / Origin check (CSRF) in the middleware. |
 | 4 | **Pages load nothing from outside.** | `Content-Security-Policy: default-src 'self'`; charts are server-rendered SVG; no CDNs or web fonts. |
 | 5 | **Money is exact.** | Stored and computed as **integer cents**. Floats appear only in reward estimates, which are estimates by nature. |
@@ -92,10 +92,16 @@ sequenceDiagram
     participant REG as orgs.db
     participant RT as Route
     participant DB as Organisation DB
-    B->>MW: GET/POST with Host, Sec-Fetch-Site, Origin, pfi_org cookie
-    MW->>MW: Host must be 127.0.0.1 / localhost, else 403 "Forbidden host"
+    B->>MW: GET/POST with Host, Sec-Fetch-Site, Origin, pfi_org and pfi_session cookies
+    opt server mode
+        MW->>MW: client address must be in an allowed network, else 403
+    end
+    MW->>MW: Host must be one of this server's names or addresses, else 403 "Forbidden host"
     alt POST, PUT, DELETE…
         MW->>MW: Sec-Fetch-Site must be same-origin/none (or Origin must be local), else 403 "Cross-site request blocked"
+    end
+    opt server mode
+        MW->>MW: valid session (server.db)? else GET → 303 /login, other methods → 401
     end
     MW->>REG: resolve(cookie) → organisation (falls back to the first one)
     MW->>DB: ensure_initialised(path): create or upgrade schema once per process
@@ -113,8 +119,10 @@ Start-up (FastAPI `lifespan`) runs once: rename a legacy `tally.db` if present, 
 
 | Threat | Defence | Where |
 |---|---|---|
-| Another device on the network | Listen on `127.0.0.1` only | `app/__main__.py` |
-| A malicious web page making your browser call the app (DNS rebinding) | Reject any `Host` other than `127.0.0.1`, `localhost` (and `testserver` for tests) | middleware |
+| Another device on the network | Local mode: listen on `127.0.0.1` only. Server mode: allowed networks (default private ranges), HTTPS, password sign-in | `__main__.py`, `server.py`, `auth.py`, middleware |
+| Guessing the password | scrypt hash; 5 failed attempts per address per 15 minutes, then a wait | `auth.py` |
+| A stolen session cookie | HttpOnly, Secure, SameSite=Lax; only its SHA-256 is stored; expires after 14 idle / 90 total days; sign out per device | `auth.py`, `/devices` |
+| A malicious web page making your browser call the app (DNS rebinding) | Reject any `Host` other than `127.0.0.1`, `localhost` (and `testserver` for tests), plus, in server mode, the server's addresses and names | middleware |
 | A malicious web page submitting a form to the app (CSRF) | For non-GET requests, require `Sec-Fetch-Site: same-origin`/`none`; for browsers without it, require a local `Origin`. Requests with neither header (curl, tests) are allowed, since they can't come from a web page. | middleware |
 | Injected scripts or data leaving the page | CSP `default-src 'self'`, `form-action 'self'`, `frame-ancestors 'none'`, `base-uri 'none'`; Jinja2 autoescaping | middleware, templates |
 | Leaking URLs (with filters) to other sites | `Referrer-Policy: same-origin` | middleware |
@@ -124,7 +132,29 @@ Start-up (FastAPI `lifespan`) runs once: rename a legacy `tally.db` if present, 
 | SQL injection | Parameters (`?`) everywhere; the only built-in SQL fragments are from fixed lists (sort columns, operators) | all modules |
 | Losing data | Deletes ask you to type the name; removed organisations are moved to `data/deleted/`; backups | routes, `orgs.py`, `backup.py` |
 
-There is no login: the operating-system account is the security boundary. Encrypting the disk (BitLocker, FileVault, LUKS) protects the files at rest. Sign-in comes with the self-hosted version (see the roadmap).
+In local mode there is no login: the operating-system account is the security boundary. Encrypting the disk (BitLocker, FileVault, LUKS) protects the files at rest.
+
+## Server mode
+
+`app/server.py` (settings, certificates, port checks) and `app/auth.py` (password, sessions, rate limiting), standard library only. Server mode is on when the host isn't loopback; `main.CONFIG` is loaded from the environment when `app.main` is imported, and `python -m app` puts its command-line options into the environment before starting Uvicorn.
+
+```mermaid
+flowchart TD
+    CLI["python -m app --host 192.168.1.50 --port 443"] --> L["server.load(): validate host, port,<br/>names, allowed networks"]
+    L --> PW{"Password set?<br/>(server.db)"}
+    PW -- no --> E1["Exit: run 'run.sh password'"]
+    PW -- yes --> P["check_port(): bind test,<br/>helpful errors (privilege, in use, wrong address)"]
+    P --> C{"PFI_TLS_CERT/KEY given?"}
+    C -- yes --> U["Use them"]
+    C -- no --> G["generate_certificate(data/tls):<br/>openssl (or the cryptography package),<br/>ECDSA P-256, SAN = names + addresses,<br/>key mode 600, swapped in atomically"]
+    G & U --> F["Print URL and SHA-256 fingerprint"]
+    F --> UV["uvicorn.run(host, port, ssl_certfile, ssl_keyfile)"]
+```
+
+- **No HSTS header**, deliberately: with a certificate that changes at every start, HSTS would stop browsers from letting the user accept the new one.
+- `data/server.db` holds only `settings` (the scrypt password hash), `sessions` (SHA-256 of each token, times, address, user agent) and `failed_logins`. It's separate from the organisation databases and the registry, and isn't included in backups.
+- Public paths without a session: `/login` and `/static/`. `/login`'s `next` only accepts paths inside the app.
+- The client address is the TCP peer address (`proxy_headers=False`): the app isn't meant to sit behind a reverse proxy. If you add one, the allow-list must be rethought.
 
 ## Storage and organisations
 

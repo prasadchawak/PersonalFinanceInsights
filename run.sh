@@ -27,4 +27,4 @@ if [ ! -x .venv/bin/python ] || [ ! -f .venv/.installed ]; then
   touch .venv/.installed
 fi
 
-exec .venv/bin/python -m app
+exec .venv/bin/python -m app "$@"

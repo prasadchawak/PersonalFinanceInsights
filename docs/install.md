@@ -8,6 +8,8 @@ Personal Finance Insights runs on **Windows, macOS and Linux**. It needs Python 
 
 You need **Python 3.11 or newer** (3.10 also works). The first start creates a private Python environment in the app's folder (`.venv`), which takes about a minute. After that the app opens in your browser at http://127.0.0.1:8765. To stop it, close the terminal window or press **Ctrl+C** in it.
 
+To run it on a home server and use it from your phone and other devices, see [Running it on a home server](server.md).
+
 Get the code with `git clone https://github.com/prasadchawak/PersonalFinanceInsights.git`, or download it as a ZIP from GitHub and unzip it.
 
 ## Windows

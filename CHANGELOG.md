@@ -2,6 +2,14 @@
 
 Each release is a branch, `release/v<N>`, created from `main`. Before upgrading, run a backup ([how](docs/install.md#backups-and-restore)); databases from earlier versions are upgraded automatically on first start.
 
+## Unreleased (branch `feature/home-server`)
+
+- **Server mode** for a home server: `run.sh --host <address> [--port 443]` serves the app to your home network over **HTTPS**, with a **new self-signed certificate generated at every start** (or your own via `PFI_TLS_CERT`/`PFI_TLS_KEY`); its SHA-256 fingerprint is printed so you can check it in the browser.
+- **Sign-in** with a password (`run.sh password`, stored as a scrypt hash), sessions per device, **Signed-in devices** page with sign-out, and a limit of 5 failed attempts per 15 minutes per address.
+- Connections only from **private networks** by default (home LAN, Tailscale), configurable with `--allow`; Host-name checks extended to the server's names and addresses.
+- Helpful start-up errors for port 443 permissions, ports in use and wrong addresses; systemd service, firewall and certificate guidance in the new [docs/server.md](docs/server.md).
+- `run.sh` / `run.bat` pass options through to the app. Local mode is unchanged and still the default.
+
 ## v3.0.0 (2026-11-30): planning: schedules, linked transfers, rollover
 
 - **Schedules** (new page): recurring bills and income (weekly, every 2 weeks, twice a month, monthly, every 3 months, yearly) with an amount tolerance and optional payee text. Each due date is matched to an imported transaction: paid, due, missed, skipped or upcoming. Cash-flow forecast per account, schedules suggested from your history, and bills on the Overview.

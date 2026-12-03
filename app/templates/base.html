@@ -33,7 +33,11 @@
     <a href="/orgs" class="small" title="Manage organisations">⚙</a>
   </form>
   {% endif %}
+  {% if server_mode %}
+  <a class="account" href="/devices" title="Signed in · signed-in devices and sign out">🔒</a>
+  {% else %}
   <span class="local" title="Bound to 127.0.0.1 — nothing leaves this computer">● local only</span>
+  {% endif %}
 </header>
 <main>
 {% block content %}{% endblock %}

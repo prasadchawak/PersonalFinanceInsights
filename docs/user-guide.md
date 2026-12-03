@@ -2,6 +2,8 @@
 
 A quick tour of every page. All screenshots use made-up demo data (see [Try it with demo data](#try-it-with-demo-data)). For every option in detail, see the [reference](reference.md); for card rewards, see [Credit card rewards](rewards.md).
 
+Running the app on a home server for your phone and other devices? See [Running it on a home server](server.md) for setting it up and signing in.
+
 **Contents:** [Getting started](#getting-started) · [Importing](#importing-statements) · [Transactions](#working-with-transactions) · [Splitting](#splitting-a-transaction) · [Rules](#rules) · [Categories](#categories) · [Budgets](#budgets) · [Schedules](#schedules-bills-and-income) · [Transfers](#linked-transfers) · [Reports](#reports) · [Undo](#undo-and-redo) · [Card rewards](rewards.md) · [Leaving money out of reports](#leaving-money-out-of-reports) · [Organisations](#organisations) · [Troubleshooting](#troubleshooting)
 
 ## Getting started

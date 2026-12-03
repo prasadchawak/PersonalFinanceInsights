@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Signed-in devices{% endblock %}
+{% block content %}
+<div class="row between"><h1>Signed-in devices</h1>
+  <form method="post" action="/logout"><button class="btn">Sign out of this device</button></form></div>
+{% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
+<p class="muted">Every browser that has signed in to this server. A device is signed out automatically after {{ idle_days }} days
+  without use, and after {{ max_days }} days in any case. Changing the password (<code>sh run.sh password</code> on the server) signs out all of them.</p>
+<section class="card flush">
+  <table>
+    <thead><tr><th>Device</th><th>Address</th><th>Signed in</th><th>Last used</th><th></th></tr></thead>
+    {% for s in sessions %}
+    <tr><td>{{ s.label }}{% if s.current %} <span class="badge ok">this device</span>{% endif %}</td>
+      <td class="muted">{{ s.ip or '—' }}</td>
+      <td class="muted">{{ s.created_at[:16]|replace('T', ' ') }} UTC</td>
+      <td class="muted">{{ s.last_seen[:16]|replace('T', ' ') }} UTC</td>
+      <td><form method="post" action="/devices/{{ s.id }}/signout"><button class="linkbtn small neg">sign out</button></form></td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% if sessions|length > 1 %}
+<form method="post" action="/devices/signout-others" class="confirm" data-confirm="Sign out every other device?">
+  <button class="btn">Sign out all other devices</button></form>
+{% endif %}
+<section class="card">
+  <h2>This server</h2>
+  <p>Address: <b>{{ url }}</b></p>
+  <p class="muted small">Accepts connections only from: {{ allow_from|join(', ') }}. Change with <code>PFI_ALLOW_FROM</code> (see docs/server.md).</p>
+</section>
+{% endblock %}

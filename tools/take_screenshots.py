@@ -71,6 +71,21 @@ def main():
         ccp = one("SELECT id FROM categories WHERE name = 'Credit Card Payment'")
         go(f"/transactions?category={ccp}"); shot("transactions-transfers.png", clip_h=640)
         b.close()
+        # Server mode pages, if a server-mode instance of the demo data is running:
+        #   PFI_DATA_DIR=... python -m app --host 127.0.0.2 --port 8443 --name homelab.lan --allow 127.0.0.0/8
+        #   PFI_SERVER_URL=https://127.0.0.2:8443 PFI_SERVER_PASSWORD=... python tools/take_screenshots.py
+        srv, pw = os.environ.get("PFI_SERVER_URL"), os.environ.get("PFI_SERVER_PASSWORD")
+        if srv and pw:
+            b = p.chromium.launch(**({"executable_path": exe} if exe else {}))
+            sp = b.new_context(viewport={"width": 1280, "height": 860}, ignore_https_errors=True).new_page()
+            sp.goto(srv + "/login"); sp.fill("input[name=password]", "wrong"); sp.click("button")
+            box = sp.locator(".loginbox").bounding_box()
+            sp.screenshot(path=str(OUT / "server-login.png"),
+                          clip={"x": 0, "y": box["y"] - 40, "width": 1280, "height": box["height"] + 80})
+            sp.fill("input[name=password]", pw); sp.click("button"); sp.wait_for_load_state("networkidle")
+            sp.goto(srv + "/devices"); sp.wait_for_load_state("networkidle")
+            sp.screenshot(path=str(OUT / "server-devices.png"), full_page=True)
+            b.close()
     for f in OUT.glob("*.png"):
         Image.open(f).convert("RGB").quantize(colors=256, method=Image.Quantize.MEDIANCUT,
                                               dither=Image.Dither.NONE).save(f, optimize=True)

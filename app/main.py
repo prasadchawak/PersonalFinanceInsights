@@ -51,15 +51,28 @@ templates.env.filters["day"] = lambda d: f"{d:%a %b} {d.day}"          # Mon Nov
 templates.env.filters["dayy"] = lambda d: f"{d:%b} {d.day}, {d.year}"
 
 
-_ALLOWED_HOSTS = {"127.0.0.1", "localhost", "testserver"}
+from . import auth, server as server_mod
+
+CONFIG = server_mod.load()             # local mode unless PFI_HOST / --host names a network address
+_ALLOWED_HOSTS = CONFIG.allowed_hosts()
 ORG_COOKIE = "pfi_org"
+_PUBLIC_PATHS = ("/login", "/static/")   # reachable before signing in (server mode only)
+templates.env.globals["server_mode"] = CONFIG.server_mode
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else ""
 
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     from fastapi.responses import PlainTextResponse
-    # Block DNS-rebinding: a web page can't reach this app by pointing its own domain at 127.0.0.1.
-    host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
+    # Server mode: only devices on the allowed (by default private) networks may connect at all.
+    if not CONFIG.client_allowed(_client_ip(request)):
+        return PlainTextResponse("Forbidden: this address isn't allowed to connect", status_code=403)
+    # Block DNS-rebinding: a web page can't reach this app by pointing its own domain at our address.
+    raw_host = (request.headers.get("host") or "").lower()
+    host = raw_host[1:raw_host.find("]")] if raw_host.startswith("[") else raw_host.rsplit(":", 1)[0]
     if host not in _ALLOWED_HOSTS:
         return PlainTextResponse("Forbidden host", status_code=403)
     # Block cross-site form posts (CSRF) from other sites open in your browser.
@@ -71,12 +84,24 @@ async def security_headers(request: Request, call_next):
         if site is not None:
             allowed = site in ("same-origin", "none")
         elif origin and origin != "null":
-            o_host = re.sub(r"^https?://", "", origin).rsplit(":", 1)[0].strip("[]")
+            o = re.sub(r"^https?://", "", origin.lower())
+            o_host = o[1:o.find("]")] if o.startswith("[") else o.rsplit(":", 1)[0]
             allowed = o_host in _ALLOWED_HOSTS
         else:
             allowed = origin is None  # non-browser clients (tests, curl) send neither header
         if not allowed:
             return PlainTextResponse("Cross-site request blocked", status_code=403)
+    # Server mode: everything except the sign-in page needs a signed-in session.
+    request.state.session_id = None
+    if CONFIG.server_mode:
+        sid = auth.check_session(request.cookies.get(auth.COOKIE), _client_ip(request))
+        request.state.session_id = sid
+        if sid is None and not request.url.path.startswith(_PUBLIC_PATHS):
+            from urllib.parse import quote
+            nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+            if request.method in ("GET", "HEAD"):
+                return RedirectResponse(f"/login?next={quote(nxt)}", status_code=303)
+            return PlainTextResponse("Please sign in again", status_code=401)
     # Which organisation this request works on: chosen in the header switcher, kept in a cookie.
     org = orgs.resolve(request.cookies.get(ORG_COOKIE))
     org_path = orgs.path_of(org)
@@ -94,6 +119,8 @@ async def security_headers(request: Request, call_next):
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "same-origin"
     resp.headers["Cache-Control"] = "no-store"
+    # No HSTS on purpose: with a self-signed certificate that changes at every start, HSTS would stop
+    # browsers from letting you accept the new certificate.
     return resp
 
 
@@ -1029,6 +1056,7 @@ def delete_category(cat_id: int):
 def _org_cookie(resp: RedirectResponse, org_id: int) -> RedirectResponse:
     # Strict same-site, not readable by page scripts; it only says which organisation is open.
     resp.set_cookie(ORG_COOKIE, str(org_id), max_age=10 * 365 * 24 * 3600, httponly=True, samesite="strict",
+                    secure=CONFIG.tls,
                     path="/")
     return resp
 
@@ -1537,3 +1565,75 @@ def saved_report_delete(rid: int):
     with conn() as c:
         c.execute("DELETE FROM saved_reports WHERE id = ?", (rid,))
     return RedirectResponse("/reports/custom?msg=Report+deleted", status_code=303)
+
+
+# ---------------------------------------------------------------- sign-in (server mode)
+
+def _safe_next(nxt: str | None) -> str:
+    return nxt if nxt and nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt else "/"
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: str | None = None, error: str | None = None):
+    if not CONFIG.server_mode:
+        return RedirectResponse("/", status_code=303)
+    if request.state.session_id:
+        return RedirectResponse(_safe_next(next), status_code=303)
+    return templates.TemplateResponse(request, "login.html", {"next": _safe_next(next), "error": error,
+                                                              "no_password": not auth.password_set()})
+
+
+@app.post("/login")
+def login(request: Request, password: str = Form(""), next: str = Form("/")):
+    from urllib.parse import quote
+    if not CONFIG.server_mode:
+        return RedirectResponse("/", status_code=303)
+    ip = _client_ip(request)
+    wait = auth.locked_out(ip)
+    if wait:
+        return RedirectResponse(f"/login?next={quote(_safe_next(next))}&error="
+                                + quote(f"Too many attempts. Try again in {max(1, wait // 60)} minute(s)."),
+                                status_code=303)
+    if not auth.verify_password(password):
+        auth.record_failure(ip)
+        return RedirectResponse(f"/login?next={quote(_safe_next(next))}&error=" + quote("Wrong password."),
+                                status_code=303)
+    auth.clear_failures(ip)
+    token = auth.new_session(ip, request.headers.get("user-agent", ""))
+    resp = RedirectResponse(_safe_next(next), status_code=303)
+    resp.set_cookie(auth.COOKIE, token, max_age=auth.MAX_DAYS * 24 * 3600, httponly=True, samesite="lax",
+                    secure=CONFIG.tls, path="/")
+    return resp
+
+
+@app.post("/logout")
+def logout(request: Request):
+    if request.state.session_id:
+        auth.end_session(request.state.session_id)
+    resp = RedirectResponse("/login", status_code=303)
+    resp.delete_cookie(auth.COOKIE, path="/")
+    return resp
+
+
+@app.get("/devices", response_class=HTMLResponse)
+def devices_page(request: Request, msg: str | None = None):
+    if not CONFIG.server_mode:
+        return RedirectResponse("/", status_code=303)
+    rows = [{**s, "label": auth.describe_agent(s["user_agent"]), "current": s["id"] == request.state.session_id}
+            for s in auth.sessions()]
+    return render(request, "devices.html", sessions=rows, msg=msg, idle_days=auth.IDLE_DAYS, max_days=auth.MAX_DAYS,
+                  allow_from=[str(n) for n in CONFIG.allow_from], url=CONFIG.url())
+
+
+@app.post("/devices/{sid:int}/signout")
+def device_signout(request: Request, sid: int):
+    auth.end_session(sid)
+    if sid == request.state.session_id:
+        return logout(request)
+    return RedirectResponse("/devices?msg=Signed+out", status_code=303)
+
+
+@app.post("/devices/signout-others")
+def devices_signout_others(request: Request):
+    n = auth.end_other_sessions(request.state.session_id)
+    return RedirectResponse(f"/devices?msg=Signed+out+{n}+other+device{'s' if n != 1 else ''}", status_code=303)

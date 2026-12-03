@@ -65,6 +65,7 @@ Always pass `--host 127.0.0.1`. Templates and static files are read from disk, s
 | `tests/test_phase1d.py` | Account delete, sorting, multi-condition (AND) rules, amount conditions and filters, rule priority and *taken by earlier rule*, re-apply options |
 | `tests/test_phase1e.py` | Organisations (isolation, switching, rename/remove), backups, excluding from reports and budgets, upgrading old databases |
 | `tests/test_rewards.py` | Catalog consistency, caps, shared caps, refunds, rotating categories, network acceptance, best card, alerts |
+| `tests/test_server.py` | Server mode: sign-in, lockout, sessions, devices, allowed networks and hosts, CSRF, settings validation, certificate generation (openssl and cryptography), port checks, a real HTTPS start-up |
 | `tests/test_planning.py` | Schedules (due dates, matching, grace, suggestions, forecast), linked transfers, rollover, undo/redo, QIF, custom reports, the local API |
 
 ## Project layout
@@ -91,6 +92,8 @@ PersonalFinanceInsights/
 │   ├── history.py           undo / redo
 │   ├── api.py               read-only Python API (Book)
 │   ├── data/card_catalog.json   GENERATED: do not edit by hand
+│   ├── server.py            server mode: settings, certificates, port checks
+│   ├── auth.py              server mode: password, sessions, rate limiting (data/server.db)
 │   ├── backup.py            python -m app.backup
 │   ├── templates/           Jinja2 pages (base.html = layout + nav)
 │   └── static/              style.css, app.js

@@ -6,7 +6,8 @@ Private, local-only budgeting and spending insights. It runs on your own compute
 
 ## Why it's private
 
-- The server listens on `127.0.0.1` only, so other devices on your Wi-Fi can't connect.
+- By default the server listens on `127.0.0.1` only, so other devices on your Wi-Fi can't connect.
+- Optional **server mode** for a home server: HTTPS with a certificate made at every start, a sign-in password, and connections only from your home network or VPN. See [Running it on a home server](docs/server.md).
 - Pages may only load files from the app itself: a Content-Security-Policy blocks every outside source.
 - Requests are refused unless they come from `localhost`/`127.0.0.1` (this stops DNS-rebinding attacks), and cross-site form posts are refused (this stops CSRF). Other websites open in your browser can't reach your data.
 - Your data is plain SQLite files in the `data` folder: `data/finance.db`, plus one file per extra organisation. Back them up by copying them.
@@ -42,6 +43,7 @@ The first start takes about a minute to set up, then the app opens at http://127
 | For | Read |
 |---|---|
 | Installing, settings, backups, upgrading | [docs/install.md](docs/install.md) |
+| Running it on a home server for your phones and tablets (HTTPS, sign-in) | [docs/server.md](docs/server.md) |
 | A tour of every page, with screenshots | [docs/user-guide.md](docs/user-guide.md) |
 | Every feature in detail | [docs/reference.md](docs/reference.md) |
 | Credit card rewards | [docs/rewards.md](docs/rewards.md) |
@@ -52,8 +54,8 @@ The first start takes about a minute to set up, then the app opens at http://127
 
 ## Roadmap
 
-- **Next:** sync between your own trusted devices, PDF export of reports, mortgage extra-payment scenarios.
-- **Self-hosted version:** Docker image, passkey sign-in, encrypted backups, running on a home server so you can use it from your phone.
+- **In progress (this branch):** server mode for a home lab: HTTPS on port 443, sign-in, signed-in devices.
+- **Next:** passkey sign-in, Docker image, encrypted backups, PDF export of reports, mortgage extra-payment scenarios.
 
 ## Releases
 

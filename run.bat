@@ -6,5 +6,5 @@ if not exist .venv (
   .venv\Scripts\python -m pip install --upgrade pip >nul
   .venv\Scripts\python -m pip install -r requirements.txt
 )
-.venv\Scripts\python -m app
+.venv\Scripts\python -m app %*
 pause

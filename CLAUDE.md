@@ -4,14 +4,14 @@ Brief for Claude (or any AI coding assistant) working on this repository. Read i
 
 ## What this is
 
-**Personal Finance Insights**: a private, single-user budgeting app that runs only on the user's own computer. Python 3.10+, FastAPI, Jinja2 server-rendered pages, SQLite (one file per organisation), SVG charts drawn in Python, ~90 lines of vanilla JS. No build step.
+**Personal Finance Insights**: a private, single-user budgeting app that runs on the user's own computer (local mode, the default) or on their home server for their own devices (server mode: HTTPS + sign-in). Python 3.10+, FastAPI, Jinja2 server-rendered pages, SQLite (one file per organisation), SVG charts drawn in Python, ~90 lines of vanilla JS. No build step.
 
 Start with: [docs/architecture.md](docs/architecture.md) (how it fits together, with diagrams) → [docs/development.md](docs/development.md) (conventions and recipes) → [docs/customizing.md](docs/customizing.md) (default categories, card catalog).
 
 ## Rules you must not break
 
 1. **No network access, ever.** Don't add HTTP clients, outside APIs, telemetry, analytics, CDN links, web fonts, or remote images, in code, templates or CSS. `grep -rnE "https?://" app` must only show `127.0.0.1`/`localhost`. The user chose this app specifically so that no cloud or AI service sees their financial data.
-2. **Bind to `127.0.0.1` only.** Don't weaken the middleware in `app/main.py` (host check, CSRF check via Sec-Fetch-Site/Origin, CSP `default-src 'self'`, `Referrer-Policy: same-origin`, `Cache-Control: no-store`). No inline `<script>` or `style=""` that needs the CSP relaxed.
+2. **Local mode binds to `127.0.0.1` only; server mode is opt-in and must stay locked down.** Server mode (`--host`) always means HTTPS + password sign-in + allowed (private) client networks + Host check; never make any of these optional, never add HSTS (the certificate changes every start), never trust proxy headers. Don't weaken the middleware in `app/main.py` (host check, CSRF check via Sec-Fetch-Site/Origin, CSP `default-src 'self'`, `Referrer-Policy: same-origin`, `Cache-Control: no-store`). No inline `<script>` or `style=""` that needs the CSP relaxed.
 3. **Money is integer cents.** Negative = money out, positive = money in. Users type positive amounts and choose direction separately.
 4. **Never lose user data.** Schema changes go through `db.init()` and must be idempotent and keep old databases working (see *Changing the database* in development.md). Deletions are explicit and confirmed; removed organisations are moved to `data/deleted/`.
 5. **No real personal data in the repo.** Tests, samples, demo data and screenshots are made up. The card catalog holds public card terms only, never which cards the user holds. Never commit `data/`, `demo-data/`, `*.db` or bank exports.
@@ -27,6 +27,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # set u
 PFI_DATA_DIR=/tmp/demo .venv/bin/python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8765
 .venv/bin/python tools/build_card_catalog.py                              # regenerate app/data/card_catalog.json
 unshare -rn .venv/bin/python -m pytest -q                                 # Linux: prove tests need no network
+sh run.sh password && sh run.sh --host 192.168.1.50 --port 8443           # server mode (see docs/server.md)
 ```
 
 Windows uses `.venv\Scripts\python`. Never point the app at the user's real `data/` folder while developing.
@@ -43,6 +44,7 @@ Windows uses `.venv\Scripts\python`. Never point the app at the user's real `dat
 | Categories tree | `app/categories.py` |
 | Budgets / reports / charts | `app/budgets.py`, `app/reports.py`, `app/charts.py` |
 | Organisations | `app/orgs.py` and the middleware in `app/main.py` |
+| Server mode (HTTPS, sign-in) | `app/server.py`, `app/auth.py`, `app/__main__.py` (CLI), `login.html`, `devices.html`; guide: `docs/server.md` |
 | Rewards engine | `app/rewards.py` |
 | Schedules (recurring bills) | `app/schedules.py` + `schedules.html` |
 | Linked transfers | `app/transfers.py` + `transfers.html` (auto-link is called from `services.store`) |
